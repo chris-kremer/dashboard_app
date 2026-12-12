@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 
 const env = {
@@ -19,6 +19,16 @@ const env = {
 };
 
 describe("worker auth", () => {
+  it("streams snapshots from the data coordinator without parsing their large body at the edge", async () => {
+    const body = new Response('{"schedule":[],"openTasks":[]}', { headers: { "Content-Type": "application/json" } });
+    const fetch = vi.fn(async () => body);
+    const environment = { ...env, PROJECT_COORDINATOR: { idFromName: () => "primary", get: () => ({ fetch }) } } as any;
+    const request = new Request("https://example.com/snapshot?date=2026-10-29", { headers: { Authorization: "Bearer test-token" } });
+    const response = await worker.fetch(request, environment);
+    expect(response).toBe(body);
+    expect(fetch).toHaveBeenCalledWith(request);
+    expect(response.bodyUsed).toBe(false);
+  });
   it("allows health without bearer token", async () => {
     const response = await worker.fetch(new Request("https://example.com/health"), env);
     expect(response.status).toBe(200);

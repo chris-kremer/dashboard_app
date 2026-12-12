@@ -17,6 +17,12 @@ import {
 } from "../src/sheets";
 
 describe("sheet parsers", () => {
+  it("renames a task without touching its identity, status, or timing cells", () => {
+    expect(buildTaskPatchValues(42, { task: "Look for new book" })).toEqual([{ range: "schedule!B42", values: [["Look for new book"]] }]);
+    for (const task of ["", " ", "=SUM(A1:A2)", 123]) {
+      expect(() => buildTaskPatchValues(42, { task })).toThrow("Invalid task title");
+    }
+  });
   it("maps schedule rows into app task models", () => {
     const rows = [[
       45447,

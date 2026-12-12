@@ -1,11 +1,30 @@
-import { appendTask, completeTask, patchTask, ensureTaskIdentityColumn, parseSchedule, sheetsBatchUpdate, getAccessToken, SHEET_RANGES } from "./sheets";
+import { appendTask, completeTask, patchTask, ensureTaskIdentityColumn, parseSchedule, readSnapshot, sheetsBatchUpdate, getAccessToken, SHEET_RANGES } from "./sheets";
+import { annotateReading, readingReminderKey, representative } from "./reading";
+import { validSleepDate } from "./health-sleep";
 import type { Env, ScheduleItem } from "./types";
 
-export interface Project { id: string; name: string; category: string; deadline?: string; closed: boolean }
+export interface ProjectCompletionTask { title: string; estimateMinutes: number; priority: number }
+export interface Project { id: string; name: string; category: string; deadline?: string; closed: boolean; completionTask?: ProjectCompletionTask | null; readingPolicy?: boolean | null }
 export interface TaskGroup { id: string; projectId: string; parentId?: string; name: string }
 export interface Membership { taskId: string; projectId?: string; groupId?: string; resolution?: "done" | "discarded"; checklist?: Array<{ id: string; title: string; done: boolean }> }
 export interface ProjectDocument { revision: number; projects: Project[]; groups: TaskGroup[]; memberships: Membership[] }
 const empty = (): ProjectDocument => ({ revision: 0, projects: [], groups: [], memberships: [] });
+
+/** Same logical-task selection as the apps; unresolved past/future work blocks a follow-up. */
+export function needsCompletionTask(document: ProjectDocument, project: Project, schedule: ScheduleItem[], today: string): boolean {
+  if (project.closed || !project.completionTask) return false;
+  return document.memberships.filter(m => m.projectId === project.id).every(m => {
+    if (m.resolution) return true;
+    const rows = schedule.filter(r => r.taskId === m.taskId);
+    const current = rows.filter(r => r.date === today).sort((a, b) => b.rowNumber - a.rowNumber);
+    const future = rows.filter(r => r.date > today).sort((a, b) => a.date.localeCompare(b.date) || b.rowNumber - a.rowNumber);
+    const past = rows.filter(r => r.date < today).sort((a, b) => b.date.localeCompare(a.date) || b.rowNumber - a.rowNumber);
+    const task = current[0] ?? future[0] ?? past[0];
+    return task?.status === "done" || task?.status === "cancelled";
+  });
+}
+
+interface PendingCompletionTask { projectId: string; taskId: string; date: string; category: string; template: ProjectCompletionTask }
 
 export function validateDocument(value: ProjectDocument): void {
   if (!value || !Number.isInteger(value.revision) || !Array.isArray(value.projects) || !Array.isArray(value.groups) || !Array.isArray(value.memberships)) throw new Error("Invalid project document");
@@ -18,6 +37,9 @@ export function validateDocument(value: ProjectDocument): void {
   const projects = new Set(value.projects.map(p => p.id));
   for (const p of value.projects) {
     if (typeof p.closed !== "boolean" || typeof p.category !== "string" || (p.deadline && !/^\d{4}-\d{2}-\d{2}$/.test(p.deadline))) throw new Error("Invalid project fields");
+    if (p.readingPolicy != null && typeof p.readingPolicy !== "boolean") throw new Error("Invalid reading policy");
+    const task = p.completionTask;
+    if (task != null && (typeof task !== "object" || typeof task.title !== "string" || !task.title.trim() || task.title.length > 300 || !Number.isInteger(task.estimateMinutes) || task.estimateMinutes < 1 || task.estimateMinutes > 1440 || !Number.isInteger(task.priority) || task.priority < 1 || task.priority > 10)) throw new Error("Invalid project completion task");
   }
   const groups = new Map(value.groups.map(g => [g.id, g]));
   for (const group of value.groups) {
@@ -49,33 +71,130 @@ export async function readProjectSchedule(env: Env): Promise<ScheduleItem[]> {
 /** One serialized metadata writer, independent from notification state. */
 export class ProjectCoordinator {
   constructor(private state: DurableObjectState, private env: Env) {}
+
+  private async reconcile(document: ProjectDocument, schedule?: ScheduleItem[]): Promise<ScheduleItem[]> {
+    let pending = await this.state.storage.get<PendingCompletionTask[]>("pendingCompletionTasks") ?? [];
+    if (!pending.length && !document.projects.some(p => p.readingPolicy || (!p.closed && p.completionTask))) return schedule ?? [];
+    schedule ??= await readProjectSchedule(this.env);
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: this.env.TIME_ZONE ?? "Europe/Berlin" }).format(new Date());
+    const cycles = await this.state.storage.get<Record<string,string>>("readingReminderCycles") ?? {};
+    for (const project of document.projects) {
+      const cycle = project.readingPolicy ? readingReminderKey(document, project, schedule, this.env.TIME_ZONE ?? "Europe/Berlin") : undefined;
+      if (project.readingPolicy && cycle === undefined && cycles[project.id]) { delete cycles[project.id]; await this.state.storage.put("readingReminderCycles", cycles); }
+      let next = pending.find(p => p.projectId === project.id);
+      if (!next && (project.readingPolicy ? cycle !== undefined && (!cycles[project.id] || (cycle !== "empty" && cycle.split("|").some(id => !cycles[project.id].split("|").includes(id)))) : needsCompletionTask(document, project, schedule, today))) {
+        // Reuse an already open generated reminder, including the previous wording.
+        const existing = project.readingPolicy && document.memberships.some(m => m.projectId === project.id && !m.resolution && (() => { const r = representative(schedule.filter(r => r.taskId === m.taskId), today); return r?.source === "project_completion" && ["open", "in_progress"].includes(r.status); })());
+        if (existing) { cycles[project.id] = cycle!; await this.state.storage.put("readingReminderCycles", cycles); continue; }
+        next = { projectId: project.id, taskId: crypto.randomUUID(), date: today, category: project.category, template: { ...project.completionTask! } };
+        pending.push(next);
+        // Persist the identity before the Sheet write. A lost response/restart
+        // recovers the same row instead of spawning another occurrence.
+        await this.state.storage.put("pendingCompletionTasks", pending);
+      }
+      if (!next) continue;
+      if (!schedule.some(r => r.taskId === next!.taskId)) {
+        const row = await appendTask(this.env, { date: next.date, task: next.template.title, category: next.category,
+          priority: next.template.priority, estimateMinutes: next.template.estimateMinutes, taskId: next.taskId, source: "project_completion" });
+        schedule.push(row);
+      }
+      if (!document.memberships.some(m => m.taskId === next!.taskId)) {
+        document.memberships.push({ taskId: next.taskId, projectId: next.projectId });
+        document.revision += 1;
+        await this.state.storage.put("document", document);
+      }
+      if (project.readingPolicy && cycle !== undefined) { cycles[project.id] = cycle; await this.state.storage.put("readingReminderCycles", cycles); }
+      pending = pending.filter(p => p.taskId !== next!.taskId);
+      await this.state.storage.put("pendingCompletionTasks", pending);
+    }
+    annotateReading(document, schedule, this.env.TIME_ZONE ?? "Europe/Berlin");
+    return schedule;
+  }
+
+  private async afterTaskWrite(document: ProjectDocument): Promise<ScheduleItem[]> {
+    try { return await this.reconcile(document); } catch {
+      // The user's completed task remains successful. The saved follow-up ID
+      // is recovered on the next project/snapshot refresh.
+      console.warn("Project follow-up will retry on refresh");
+      return [];
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     return this.state.blockConcurrencyWhile(async () => {
       const document = await this.state.storage.get<ProjectDocument>("document") ?? empty();
       const path = new URL(request.url).pathname;
       const response = (body: unknown, status = 200) => Response.json(body, { status });
       try {
+        if (path === "/snapshot" && request.method === "GET") {
+          const date = new URL(request.url).searchParams.get("date") ?? new Date().toISOString().slice(0, 10);
+          if (!validSleepDate(date)) return response({ error: "invalid_date" }, 400);
+          const snapshot = await readSnapshot(this.env, date, async schedule => {
+            try { await this.reconcile(document, schedule); }
+            catch { console.warn("Project follow-up will retry on refresh"); }
+          });
+          try {
+            const id = this.env.NUDGE_COORDINATOR.idFromName("primary");
+            const result = await this.env.NUDGE_COORDINATOR.get(id).fetch(new Request(`https://nudge/health-sleep?date=${encodeURIComponent(date)}`));
+            if (!result.ok) throw new Error("Health sleep unavailable");
+            const health = await result.json<{ sleep?: unknown }>();
+            return response({ ...snapshot, healthSleep: health.sleep ?? null });
+          } catch {
+            return response({ ...snapshot, healthSleepError: "Health sleep could not be loaded. Try refreshing again." });
+          }
+        }
         // All app schedule writes use the same coordinator, preventing two creates
         // from calculating and overwriting the same next Sheet row.
         if (path === "/tasks" && request.method === "POST") {
-          return response(await appendTask(this.env, await request.json()), 201);
+          const row = await appendTask(this.env, await request.json());
+          const schedule = await this.afterTaskWrite(document);
+          return response(schedule.find(r => r.rowId === row.rowId) ?? row, 201);
         }
         const task = path.match(/^\/tasks\/(\d+)(\/complete)?$/);
         if (task) {
           const body: any = await request.json();
-          if (request.method === "PATCH" && !task[2]) return response(await patchTask(this.env, Number(task[1]), body));
-          if (request.method === "POST" && task[2]) return response(await completeTask(this.env, Number(task[1]), body.source ?? "ios", body.stop));
+          if (request.method === "PATCH" && !task[2]) {
+            if ("task" in body) {
+              const existing = (await readProjectSchedule(this.env)).find(r => r.rowNumber === Number(task[1]));
+              if (!body.expectedTaskId || !existing || existing.taskId !== body.expectedTaskId || existing.task !== body.expectedTask) {
+                return response({ error: "This task changed. Refresh before renaming it." }, 409);
+              }
+            }
+            const row = await patchTask(this.env, Number(task[1]), body);
+            const schedule = await this.afterTaskWrite(document);
+            return response(schedule.find(r => r.rowId === row.rowId) ?? row);
+          }
+          if (request.method === "POST" && task[2]) {
+            const row = await completeTask(this.env, Number(task[1]), body.source ?? "ios", body.stop);
+            const schedule = await this.afterTaskWrite(document);
+            return response(schedule.find(r => r.rowId === row.rowId) ?? row);
+          }
           return response({ error: "Method not allowed" }, 405);
         }
-        if (request.method === "GET") return response({ ...document, schedule: await readProjectSchedule(this.env) });
+        if (path === "/projects/reconcile" && request.method === "POST") {
+          await this.reconcile(document);
+          return response({ ok: true });
+        }
+        if (request.method === "GET") {
+          const schedule = await readProjectSchedule(this.env);
+          await this.reconcile(document, schedule);
+          return response({ ...document, schedule });
+        }
         const body: any = await request.json();
         if (body.revision !== document.revision) return response({ error: "Projects changed elsewhere. Refresh and try again." }, 409);
         if (request.method === "PUT" && path === "/projects") {
+          // Older apps do not know this optional field. Preserve the stored
+          // rule when they save other metadata; explicit null removes it.
+          if (Array.isArray(body.projects)) body.projects = body.projects.map((p: Project) => ({ ...p,
+            readingPolicy: p.readingPolicy === undefined ? document.projects.find(old => old.id === p.id)?.readingPolicy : p.readingPolicy,
+            completionTask: p.completionTask === undefined ? document.projects.find(old => old.id === p.id)?.completionTask : p.completionTask }));
           validateDocument(body);
           // A normal metadata save must not detach an existing task silently.
           const next: ProjectDocument = { revision: document.revision + 1, projects: body.projects, groups: body.groups, memberships: body.memberships };
           await this.state.storage.put("document", next);
-          return response({ ...next, schedule: await readProjectSchedule(this.env) });
+          const schedule = await readProjectSchedule(this.env);
+          await this.reconcile(next, schedule);
+          return response({ ...next, schedule });
         }
         if (request.method === "POST" && path === "/projects/link") {
           if (!Array.isArray(body.rows) || body.rows.length < 1 || body.rows.length > 100) throw new Error("Select 1–100 tasks");
@@ -116,7 +235,9 @@ export class ProjectCoordinator {
         } else return response({ error: "Not found" }, 404);
         document.revision += 1;
         await this.state.storage.put("document", document);
-        return response({ ...document, schedule: await readProjectSchedule(this.env) });
+        const schedule = await readProjectSchedule(this.env);
+        await this.reconcile(document, schedule);
+        return response({ ...document, schedule });
       } catch (error) {
         return response({ error: error instanceof Error ? error.message : "Project operation failed" }, 400);
       }

@@ -36,6 +36,7 @@ export interface ScheduleItem {
   sourceId?: string;
   importedAt?: string;
   taskId?: string;
+  readingProgress?: { loggedBeforeDateMinutes: number; loggedOnDateMinutes: number; calculatedAt: string; liveRowId?: string; liveDate?: string; liveStart?: string };
 }
 
 export interface CaffeineEntry {

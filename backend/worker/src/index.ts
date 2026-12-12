@@ -1,5 +1,6 @@
-import { appendCaffeine, appendFood, readSnapshot, upsertSleep } from "./sheets";
+import { appendCaffeine, appendFood, upsertSleep } from "./sheets";
 import type { Env } from "./types";
+import { validSleepDate } from "./health-sleep";
 export { NudgeCoordinator } from "./nudges";
 export { ProjectCoordinator } from "./projects";
 
@@ -33,6 +34,12 @@ export default {
         return json({ error: "unauthorized" }, 401);
       }
 
+      if (url.pathname === "/health/sleep") {
+        const target = new URL("https://nudge/health-sleep");
+        target.search = url.search;
+        return coordinator(env).fetch(new Request(target, request));
+      }
+
       if (request.method === "GET" && url.pathname === "/media/sessions") {
         return coordinator(env).fetch(new Request("https://nudge/sessions"));
       }
@@ -51,7 +58,11 @@ export default {
 
       if (request.method === "GET" && url.pathname === "/snapshot") {
         const date = url.searchParams.get("date") ?? new Date().toISOString().slice(0, 10);
-        return json(await readSnapshot(env, date));
+        if (!validSleepDate(date)) return json({ error: "invalid_date" }, 400);
+        // Stream the response from the serialized data coordinator. Parsing the
+        // full Sheet history and building autocomplete exceed the edge CPU budget.
+        const id = env.PROJECT_COORDINATOR.idFromName("primary");
+        return env.PROJECT_COORDINATOR.get(id).fetch(request);
       }
 
       if (url.pathname === "/tasks" || /^\/tasks\/\d+(?:\/complete)?$/.test(url.pathname)) {
@@ -80,6 +91,7 @@ export default {
   },
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    await reconcileProjectTasks(env);
     const now = controller.scheduledTime;
     const localHour = Number(new Intl.DateTimeFormat("en-GB", {
       timeZone: env.TIME_ZONE ?? "Europe/Berlin",
@@ -95,6 +107,17 @@ export default {
     }));
   }
 };
+
+async function reconcileProjectTasks(env: Env): Promise<void> {
+  try {
+    const id = env.PROJECT_COORDINATOR.idFromName("primary");
+    const response = await env.PROJECT_COORDINATOR.get(id).fetch(new Request("https://projects/projects/reconcile", { method: "POST" }));
+    if (!response.ok) console.warn("Project follow-up will retry on refresh");
+  } catch {
+    // Project automation must not prevent reading the rest of the dashboard.
+    console.warn("Project follow-up will retry on refresh");
+  }
+}
 
 function authorized(request: Request, env: Env): boolean {
   return authorizedWith(request, env.APP_API_TOKEN);

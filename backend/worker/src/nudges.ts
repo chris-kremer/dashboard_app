@@ -1,4 +1,5 @@
 import type { Env } from "./types";
+import { handleHealthSleep } from "./health-sleep";
 import { readSnapshot } from "./sheets";
 import type { ScheduleItem, TrackerSnapshot } from "./types";
 
@@ -182,6 +183,7 @@ export class NudgeCoordinator implements DurableObject {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/health-sleep") return handleHealthSleep(request, this.state.storage);
     if (request.method === "POST" && url.pathname === "/heartbeat") {
       return this.handleHeartbeat(await request.json<HeartbeatRequest>());
     }

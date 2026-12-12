@@ -52,11 +52,12 @@ export async function getAccessToken(env: Env): Promise<string> {
   return cachedToken.token;
 }
 
-export async function readSnapshot(env: Env, date: string): Promise<TrackerSnapshot> {
+export async function readSnapshot(env: Env, date: string, prepareSchedule?: (schedule: ScheduleItem[]) => Promise<void>): Promise<TrackerSnapshot> {
   const ranges = [SHEET_RANGES.schedule, SHEET_RANGES.caffeine, SHEET_RANGES.food, SHEET_RANGES.sleep, SHEET_RANGES.freeTime];
   const result = await sheetsGetBatch(env, ranges);
   const values = result.valueRanges ?? [];
   const allSchedule = parseSchedule(values[0]?.values ?? []);
+  if (prepareSchedule) await prepareSchedule(allSchedule);
   const schedule = allSchedule.filter(item => item.date === date);
   const openTasks = allSchedule.filter(isOpenTask).sort(sortByAdjustedPriority);
   const allCaffeine = parseCaffeine(values[1]?.values ?? []);
@@ -137,16 +138,19 @@ function mostCommon<T, V extends string | number>(items: T[], value: (item: T) =
       });
     }
   });
-  return [...counts.values()]
-    .sort((a, b) => b.count - a.count || b.latestIndex - a.latestIndex)[0]?.value;
+  let best: { value: V; count: number; latestIndex: number } | undefined;
+  for (const candidate of counts.values()) {
+    if (!best || candidate.count > best.count || (candidate.count === best.count && candidate.latestIndex > best.latestIndex)) best = candidate;
+  }
+  return best?.value;
 }
 
 function normalizeSuggestionText(value: string): string {
-  return value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
 function latestDate(dates: string[]): string {
-  return dates.filter(Boolean).sort().at(-1) ?? "";
+  return dates.reduce((latest, date) => date > latest ? date : latest, "");
 }
 
 function sortSuggestions(
@@ -246,6 +250,10 @@ export async function upsertSleep(env: Env, body: any): Promise<SleepEntry> {
 
 export function buildTaskPatchValues(rowNumber: number, body: any): Array<{ range: string; values: unknown[][] }> {
   const cells: Array<[string, unknown]> = [];
+  if ("task" in body) {
+    if (typeof body.task !== "string" || !body.task.trim() || body.task.length > 300 || body.task.trim().startsWith("=")) throw new Error("Invalid task title");
+    cells.push([`B${rowNumber}`, body.task.trim()]);
+  }
   if ("comment" in body) cells.push([`D${rowNumber}`, body.comment ?? ""]);
   if ("priority" in body) cells.push([`E${rowNumber}`, body.priority ?? ""]);
   if ("estimateMinutes" in body) cells.push([`F${rowNumber}`, body.estimateMinutes ?? ""]);

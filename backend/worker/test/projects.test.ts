@@ -13,6 +13,18 @@ describe("project data invariants", () => {
     const doc = fixture(); doc.memberships[0].checklist = [{ id: "step", title: "Read sources", done: false }];
     expect(() => validateDocument(doc)).not.toThrow();
   });
+  it("validates persistent-project follow-up templates", () => {
+    const doc = fixture();
+    const rule = { title: "look for new book", estimateMinutes: 20, priority: 2 };
+    doc.projects[0].completionTask = rule;
+    expect(() => validateDocument(doc)).not.toThrow();
+    for (const invalid of [{ ...rule, title: " " }, { ...rule, estimateMinutes: 0 }, { ...rule, estimateMinutes: 1.5 }, { ...rule, priority: 0 }, { ...rule, priority: 11 }]) {
+      doc.projects[0].completionTask = invalid;
+      expect(() => validateDocument(doc)).toThrow("completion task");
+    }
+    doc.projects[0].completionTask = null;
+    expect(() => validateDocument(doc)).not.toThrow();
+  });
   it("rejects cyclic folders", () => {
     const doc = fixture(); doc.groups[0].parentId = "child";
     expect(() => validateDocument(doc)).toThrow("tree");

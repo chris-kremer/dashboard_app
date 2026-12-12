@@ -9,7 +9,18 @@ struct TrackerDashboardWidgetsBundle: WidgetBundle {
 #else
         TopTaskWidget()
         TaskListWidget()
+        TimelineChartWidget()
         LockScreenStatusWidget()
+        FocusNowWidget()
+        UpNextWidget()
+        QuickWinsWidget()
+        DeepWorkWidget()
+        DailyBriefWidget()
+        TimeLeftWidget()
+        FocusStatsWidget()
+        DayBalanceWidget()
+        CategoryMixWidget()
+        SleepSummaryWidget()
 #if os(iOS)
         TaskLiveActivityWidget()
 #endif

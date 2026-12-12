@@ -111,12 +111,7 @@ private struct ProjectSummaryCard: View {
                 ProjectDetailView(projectId: project?.id)
             } label: {
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: project == nil ? "tray.fill" : "folder.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(TrackerStyle.accent)
-                        .frame(width: 32, height: 32)
-                        .background(TrackerStyle.soft, in: RoundedRectangle(cornerRadius: 10))
-                        .accessibilityHidden(true)
+                    ProjectArtwork(project: project).frame(width: 64, height: 62)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(project?.name ?? "Other tasks")
                             .font(.title3.weight(.semibold))
@@ -126,6 +121,7 @@ private struct ProjectSummaryCard: View {
                         ProjectWorkloadLabel(tasks: tasks, today: today)
                             .font(.caption).foregroundStyle(.secondary)
                         if let deadline = project?.deadline { Text("Due \(deadline)").font(.caption).foregroundStyle(.secondary) }
+                        if project?.completionTask != nil { Text("Persistent project").font(.caption).foregroundStyle(.secondary) }
                     }
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.right")
@@ -256,7 +252,7 @@ struct ProjectDetailView: View {
                             Text(task.date).font(.caption).foregroundStyle(.secondary)
                             // Future work is editable, not startable before its scheduled day.
                             Button { editingFuture = task } label: {
-                                HStack { Text(task.task); Spacer(); Text("\(task.estimateMinutes ?? 0)m").foregroundStyle(.secondary) }
+                                HStack { Text(task.task); Spacer(); Text("\(task.sessionEstimateMinutes ?? 0)m").foregroundStyle(.secondary) }
                             }
                         }.padding(12).background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 14))
                     }
@@ -353,6 +349,8 @@ struct ProjectEditorView: View {
     @Environment(SyncController.self) private var sync
     @Environment(\.dismiss) private var dismiss
     var project: TrackerProject?
+    @State private var originalProject: TrackerProject?
+    @State private var newProjectID = UUID().uuidString
     @State private var name = ""
     @State private var category = ""
     @State private var hasDeadline = false
@@ -364,6 +362,12 @@ struct ProjectEditorView: View {
                 TextField("Default category", text: $category)
                 Toggle("Project deadline", isOn: $hasDeadline)
                 if hasDeadline { DatePicker("Finish by", selection: $deadline, displayedComponents: .date) }
+                if let followUp = project?.completionTask {
+                    Section("Persistent project") {
+                        Text(project?.readingPolicy == true ? "Book estimates cover the whole book. Today allows up to one hour, less any reading already done today. When every unfinished book has less than one hour left, this project adds “\(followUp.title)” (\(followUp.estimateMinutes) min, priority \(followUp.priority))." : "When every to-do is finished, this project stays open and adds “\(followUp.title)” (\(followUp.estimateMinutes) min, priority \(followUp.priority)).")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Section { Text("Task priority determines the project’s position. Its deadline is a reminder, not a second priority score.").font(.caption).foregroundStyle(.secondary) }
                 ProjectSyncStatusView()
             }
@@ -372,21 +376,21 @@ struct ProjectEditorView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        var catalog = sync.projectCatalog
-                        var value = project ?? TrackerProject(name: name, category: category)
+                        var value = originalProject ?? TrackerProject(id: newProjectID, name: name, category: category)
                         value.name = name.trimmingCharacters(in: .whitespacesAndNewlines); value.category = category
                         value.deadline = hasDeadline ? Date.trackerDateFormatter.string(from: deadline) : nil
-                        catalog.projects.removeAll { $0.id == value.id }; catalog.projects.append(value)
-                        Task { if await sync.saveProjects(catalog) { dismiss() } }
+                        Task { if await sync.saveProject(value, replacing: originalProject) { dismiss() } }
                     }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sync.projectBusy || !sync.projectsLoaded)
                 }
             }
             .onAppear {
                 if let project {
+                    originalProject = project
                     name = project.name; category = project.category; hasDeadline = project.deadline != nil
                     deadline = project.deadline.flatMap { Date.trackerDateFormatter.date(from: $0) } ?? Date()
                 }
             }
+            .task { await sync.refreshProjects() }
         }
     }
 }
@@ -499,5 +503,64 @@ struct ProjectLocationPicker: View {
         .onChange(of: projectId) { _, value in
             if !sync.projectCatalog.groups.contains(where: { $0.id == groupId && $0.projectId == value }) { groupId = "" }
         }
+    }
+}
+
+/// Locally drawn covers. The palette and skyline remain stable across launches.
+private struct ProjectArtwork: View {
+    let project: TrackerProject?
+
+    private var symbol: String {
+        guard let project else { return "square.stack.3d.up.fill" }
+        let text = (project.name + " " + project.category).lowercased()
+        let subjects = [
+            ("read|book|buch|lesen", "book.fill"), ("study|uni|exam|lernen", "graduationcap.fill"),
+            ("code|app|software|tech", "chevron.left.forwardslash.chevron.right"),
+            ("research|paper|science|thesis", "atom"), ("sport|gym|train|health", "figure.run"),
+            ("write|blog|schreib", "pencil.line"), ("travel|trip|reise", "airplane"),
+            ("finance|money|budget", "chart.line.uptrend.xyaxis"), ("home|house|wohnung", "house.fill"),
+            ("music|piano", "music.note"), ("design|art|photo", "paintpalette.fill")
+        ]
+        for (keywords, icon) in subjects where keywords.split(separator: "|").contains(where: { text.contains($0) }) {
+            return icon
+        }
+        let symbols = ["sailboat.fill", "leaf.fill", "sparkles", "paperplane.fill", "flag.fill", "bolt.fill"]
+        return symbols[(seed / 7) % symbols.count]
+    }
+
+    private var seed: Int {
+        (project?.id ?? "inbox").utf8.reduce(0) { ($0 * 31 + Int($1)) % 65521 }
+    }
+
+    var body: some View {
+        let hue = [0.46, 0.60, 0.75, 0.93, 0.035, 0.54, 0.36][seed % 7]
+        let sky = Color(hue: hue, saturation: 0.59, brightness: 0.92)
+        let ink = Color(hue: hue, saturation: 0.78, brightness: 0.37)
+        ZStack {
+            LinearGradient(colors: [sky, .yellow.opacity(0.52)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Canvas { context, size in
+                let w = size.width, h = size.height
+                let sun = CGRect(x: 0.58 * w, y: 0.11 * h, width: h * 0.28, height: h * 0.28)
+                context.fill(Path(ellipseIn: sun), with: .color(.white.opacity(0.78)))
+                for layer in 0..<3 {
+                    var path = Path()
+                    path.move(to: CGPoint(x: 0, y: h))
+                    for step in 0...18 {
+                        let t = Double(step) / 18
+                        let wave = sin(5 * t + Double(seed + layer * 3))
+                        let y = 0.56 + 0.14 * Double(layer) + 0.09 * wave
+                        path.addLine(to: CGPoint(x: w * t, y: h * y))
+                    }
+                    path.addLine(to: CGPoint(x: w, y: h))
+                    path.closeSubpath()
+                    context.fill(path, with: .color(ink.opacity(0.39 + Double(layer) * 0.23)))
+                }
+            }
+            Image(systemName: project?.closed == true ? "checkmark.seal.fill" : symbol)
+                .font(.system(size: 26, weight: .semibold)).foregroundStyle(.white)
+                .shadow(color: ink, radius: 4, y: 2)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityHidden(true)
     }
 }

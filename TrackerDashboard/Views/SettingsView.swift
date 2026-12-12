@@ -10,6 +10,26 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Health sleep sync") {
+                    Toggle("Sync Health sleep between devices", isOn: $settings.syncHealthSleepEnabled)
+                        .disabled(settings.usesLocalTestData)
+                        .onChange(of: settings.syncHealthSleepEnabled) { _, enabled in
+                            if enabled { Task { await sync.refreshHealthSleep(checkHistory: true) } }
+                            else { sync.healthSleepSyncError = nil }
+                        }
+                    Text("Shares sleep intervals and stages from Apple Health with your private Tracker backend for your Mac. Includes the last seven days. Turning this off stops future uploads.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if settings.syncHealthSleepEnabled {
+                        Button(sync.refreshingHealthSleep ? "Syncing…" : "Sync last 7 days") { Task { await sync.refreshHealthSleep(checkHistory: true) } }
+                            .disabled(sync.refreshingHealthSleep)
+                        if let record = sync.snapshot.healthSleep, record.date == sync.snapshot.date {
+                            LabeledContent("Last shared", value: record.syncedAt.formatted(date: .abbreviated, time: .shortened))
+                        }
+                    }
+                    if let error = sync.healthSleepSyncError {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                    }
+                }
                 if settings.usesLocalTestData {
                     Section("Private test dataset") {
                         Text("Your tasks, meals, caffeine, and sleep logs are saved only on this device. The sample tasks are fictional and can be edited or deleted.")
@@ -18,6 +38,8 @@ struct SettingsView: View {
                     }
                 }
                 Section("Refresh") {
+                    Text("Running tasks are checked every 5 minutes while the app is open. The system schedules background and widget checks.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Stepper("Every \(settings.refreshIntervalMinutes) minutes", value: $settings.refreshIntervalMinutes, in: 5...240, step: 5)
                     Button("Force refresh") {
                         Task {

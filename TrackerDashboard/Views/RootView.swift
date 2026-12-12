@@ -83,6 +83,12 @@ struct RootView: View {
 #endif
         }
         .environment(navigation)
+        .onOpenURL { url in
+            if url.scheme == "trackerdashboard", let host = url.host,
+               ["today", "tasks", "timeline", "insights"].contains(host), let section = TrackerSection(rawValue: host) {
+                navigation.selectedSection = section
+            }
+        }
         .tint(TrackerStyle.accent)
         .background(TrackerStyle.background)
         .alert("All tasks done", isPresented: Binding(get: { sync.projectToClose != nil }, set: { if !$0 { sync.projectToClose = nil } })) {
@@ -100,7 +106,7 @@ struct RootView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 10) {
                 if let celebration {
-                    PositiveReinforcementOverlay(celebration: celebration)
+                    PositiveReinforcementOverlay(celebration: celebration).id(celebration.id)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 if let saveConfirmation {
@@ -111,23 +117,18 @@ struct RootView: View {
             .padding(.horizontal, 18)
             .padding(.top, 12)
         }
-        .sensoryFeedback(.success, trigger: celebration?.id)
-        .sensoryFeedback(.success, trigger: saveConfirmation?.id)
+        .sensoryFeedback(.success, trigger: celebration?.id) { _, next in next != nil }
+        .sensoryFeedback(.success, trigger: saveConfirmation?.id) { _, next in next != nil }
         .onReceive(NotificationCenter.default.publisher(for: .positiveReinforcement)) { notification in
             let source = notification.userInfo?["source"] as? String
-            let next = RewardCelebration(source: source)
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.72)) {
-                celebration = next
-            }
-            Task {
-                try? await Task.sleep(for: .seconds(3.2))
-                guard celebration?.id == next.id else { return }
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    celebration = nil
-                }
-            }
+            showCelebration(RewardCelebration(source: source))
         }
         .onReceive(NotificationCenter.default.publisher(for: .entrySaved)) { notification in
+            if notification.userInfo?["completed"] as? Bool == true {
+                saveConfirmation = nil
+                showCelebration(RewardCelebration(source: "task", finished: sync.snapshot.finishedTaskCount))
+                return
+            }
             let next = SaveConfirmation(
                 message: notification.userInfo?["message"] as? String ?? "Saved"
             )
@@ -153,6 +154,19 @@ struct RootView: View {
     }
 
 #if os(iOS)
+    private func showCelebration(_ next: RewardCelebration) {
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.72)) {
+            celebration = next
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(3.2))
+            guard celebration?.id == next.id else { return }
+            withAnimation(.easeInOut(duration: 0.3)) {
+                celebration = nil
+            }
+        }
+    }
+
     private func openCoverageReviewIfRequested() {
         guard NudgeNotifications.consumeCoverageReviewRequest() else { return }
         navigation.selectedSection = .insights
@@ -191,15 +205,17 @@ private struct SaveConfirmationBanner: View {
 private struct RewardCelebration: Equatable {
     let id = UUID()
     let source: String?
+    var finished: Int? = nil
 }
 
 private struct PositiveReinforcementOverlay: View {
     let celebration: RewardCelebration
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
     var body: some View {
         ZStack {
-            ForEach(0..<14, id: \.self) { index in
+            ForEach(0..<(reduceMotion ? 0 : 14), id: \.self) { index in
                 Circle()
                     .fill(index.isMultiple(of: 2) ? Color.mint : Color.yellow)
                     .frame(width: index.isMultiple(of: 3) ? 8 : 5)
@@ -218,7 +234,7 @@ private struct PositiveReinforcementOverlay: View {
                     .scaleEffect(expanded ? 1.08 : 0.7)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Good choice.")
+                    Text(celebration.finished == nil ? "Good choice." : "Task complete!")
                         .font(.headline)
                     Text(detail)
                         .font(.subheadline)
@@ -245,17 +261,19 @@ private struct PositiveReinforcementOverlay: View {
             .shadow(color: .green.opacity(0.28), radius: 18, y: 8)
         }
         .onAppear {
+            guard !reduceMotion else { return }
             withAnimation(.easeOut(duration: 1.1)) {
                 expanded = true
             }
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Good choice. You closed the distraction.")
+
     }
 
     private var detail: String {
-        switch celebration.source {
+        if let count = celebration.finished { return "\(count) finished today" }
+        return switch celebration.source {
         case "youtube": "You closed YouTube and broke the loop."
         case "x": "You closed X and broke the loop."
         default: "You broke the loop and took your attention back."

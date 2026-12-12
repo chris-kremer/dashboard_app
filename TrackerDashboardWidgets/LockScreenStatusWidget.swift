@@ -12,6 +12,9 @@ struct LockScreenStatusWidget: Widget {
         StaticConfiguration(kind: kind, provider: TrackerWidgetProvider()) { entry in
             LockScreenStatusWidgetView(entry: entry)
                 .containerBackground(.background, for: .widget)
+#if os(macOS)
+                .widgetURL(URL(string: "trackerdashboardmac://tasks"))
+#endif
         }
         .configurationDisplayName("Tracker Status")
         .description("Shows open task count or top task on the Lock Screen.")
@@ -33,17 +36,7 @@ struct LockScreenStatusWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: TrackerWidgetEntry
 
-    private var completion: (finished: Int, total: Int, percent: Int, fraction: Double) {
-        let items = entry.snapshot.schedule.filter { item in
-            item.date == entry.snapshot.date
-                && !item.task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && item.status != .cancelled
-        }
-        let finished = items.filter(isFinished).count
-        let total = items.count
-        let fraction = total == 0 ? 0 : Double(finished) / Double(total)
-        return (finished, total, Int((fraction * 100).rounded()), fraction)
-    }
+    private var completion: WidgetTaskCompletion { WidgetTaskCompletion(snapshot: entry.snapshot, now: entry.date) }
 
     private var topTask: ScheduleItem? {
         entry.snapshot.todayOpenTasks.first
@@ -52,19 +45,38 @@ struct LockScreenStatusWidgetView: View {
     var body: some View {
 #if os(macOS)
         VStack(alignment: .leading, spacing: 8) {
-            Gauge(value: completion.fraction, in: 0...1) {
-                Text("Done")
-            } currentValueLabel: {
-                Text("\(completion.percent)%")
+            HStack {
+                Text("Done").font(.subheadline.weight(.medium))
+                Spacer(minLength: 0)
+                Text("\(TrackerTime.label(completion.remainingMinutes)) left")
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityLabel("Estimated time left: \(TrackerTime.label(completion.remainingMinutes))")
             }
+            Text("\(completion.percent)%")
+                .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
+                .minimumScaleFactor(0.8)
+                .lineLimit(1)
+            GeometryReader { proxy in
+                Capsule().fill(.secondary.opacity(0.15))
+                Capsule().fill(Color(red: 0.30, green: 0.47, blue: 0.37))
+                    .frame(width: max(0, proxy.size.width * completion.fraction))
+                    .widgetAccentable()
+            }
+            .frame(height: 7)
+            .accessibilityHidden(true)
             Text("\(completion.finished)/\(completion.total) tasks")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
             Text(topTask?.task ?? "No open tasks")
                 .font(.caption.weight(.semibold))
                 .lineLimit(2)
         }
-        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
 #else
         switch family {
         case .accessoryCircular:
@@ -91,12 +103,6 @@ struct LockScreenStatusWidgetView: View {
 #endif
     }
 
-    private func isFinished(_ item: ScheduleItem) -> Bool {
-        item.status == .done
-            || item.status == .logged
-            || item.stop != nil
-            || item.actualMinutes != nil
-    }
 }
 
 #if os(iOS)

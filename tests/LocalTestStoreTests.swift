@@ -1,4 +1,6 @@
 import Foundation
+import Security
+import LocalAuthentication
 
 // Only ActivityKit's request payload is unavailable in this macOS test runner.
 // The transport, storage, settings and models below are the production sources.
@@ -22,13 +24,366 @@ final class RejectNetwork: URLProtocol {
     override func stopLoading() {}
 }
 
+// The write succeeds, then refreshing the dashboard fails. No request reaches the network.
+final class SavedTaskOfflineRefresh: URLProtocol {
+    static var savedTask: ScheduleItem!
+    static var snapshotDates: [String] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        if request.httpMethod == "POST", request.url?.path == "/tasks" {
+            let response = HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: try! TrackerJSON.encoder.encode(Self.savedTask!))
+            client?.urlProtocolDidFinishLoading(self)
+        } else {
+            if request.url?.path == "/snapshot" {
+                Self.snapshotDates.append(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "date" }?.value ?? "")
+            }
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+        }
+    }
+    override func stopLoading() {}
+}
+
+final class ContinualProjectConflict: URLProtocol {
+    static var saves = 0
+    static var reads = 0
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let data: Data
+        let status: Int
+        if request.httpMethod == "PUT" {
+            Self.saves += 1; status = 409
+            data = Data("{\"error\":\"Projects changed elsewhere\"}".utf8)
+        } else {
+            Self.reads += 1; status = 200
+            data = try! TrackerJSON.encoder.encode(ProjectCatalog(revision: Self.reads))
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+            headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+final class RefreshFixtureProtocol: URLProtocol {
+    static var payload = Data()
+    static var fail = false
+    static var hold = false
+    static var snapshotRequests = 0
+    static var onRequest: (() -> Void)?
+    private static let lock = NSLock()
+    private static var held: RefreshFixtureProtocol?
+    private var responseData = Data()
+    private var responseFails = false
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        if request.url?.path == "/projects" {
+            responseData = try! TrackerJSON.encoder.encode(ProjectCatalog())
+            deliver(); return
+        }
+        Self.lock.lock()
+        Self.snapshotRequests += 1
+        responseData = Self.payload; responseFails = Self.fail
+        let held = Self.hold
+        let ready = Self.onRequest; Self.onRequest = nil
+        if held { Self.held = self }
+        Self.lock.unlock()
+        ready?()
+        if !held { deliver() }
+    }
+    private func deliver() {
+        if responseFails {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+        } else {
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: responseData)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    static func release() {
+        lock.lock(); let request = held; held = nil; lock.unlock()
+        request?.deliver()
+    }
+    static func nextRequest() -> AsyncStream<Void> {
+        AsyncStream { continuation in
+            onRequest = { continuation.yield(()); continuation.finish() }
+        }
+    }
+    override func stopLoading() {}
+}
+
+final class MemoryKeychain {
+    var legacy: Data?
+    var shared: Data?
+    var failSharedWrites = false
+    var reads: [[String: Any]] = []
+    var writes: [[String: Any]] = []
+    func store(group: String? = "TESTTEAM.com.chriskremer.TrackerDashboard") -> KeychainStore {
+        KeychainStore(sharedAccessGroup: { group }, copyItem: { query, result in
+            let q = query as! [String: Any]; self.reads.append(q)
+            let isShared = q[kSecUseDataProtectionKeychain as String] as? Bool == true
+            guard let value = isShared ? self.shared : self.legacy else { return errSecItemNotFound }
+            result?.pointee = value as CFData
+            return errSecSuccess
+        }, updateItem: { query, attributes in
+            let q = query as! [String: Any]; self.writes.append(q)
+            let isShared = q[kSecUseDataProtectionKeychain as String] as? Bool == true
+            if isShared && self.failSharedWrites { return errSecNotAvailable }
+            guard (isShared ? self.shared : self.legacy) != nil else { return errSecItemNotFound }
+            let value = (attributes as! [String: Any])[kSecValueData as String] as? Data
+            if isShared { self.shared = value } else { self.legacy = value }
+            return errSecSuccess
+        }, addItem: { query, _ in
+            let q = query as! [String: Any]; self.writes.append(q)
+            let isShared = q[kSecUseDataProtectionKeychain as String] as? Bool == true
+            if isShared && self.failSharedWrites { return errSecNotAvailable }
+            let value = q[kSecValueData as String] as? Data
+            if isShared { self.shared = value } else { self.legacy = value }
+            return errSecSuccess
+        })
+    }
+}
+
 @main
 struct LocalTestStoreTests {
     static func check(_ value: Bool, _ message: String) {
         precondition(value, message)
     }
 
+    static func testLiveCoverage() {
+        let day = "2026-10-27"
+        let midnight = Date.trackerDateFormatter.date(from: day)!
+        let now = Calendar.current.date(bySettingHour: 10, minute: 30, second: 0, of: midnight)!
+        func task(_ id: String = "running", date: String = day, start: String? = "09:00",
+                  stop: String? = nil, status: TaskStatus = .inProgress, category: String = "Work") -> ScheduleItem {
+            ScheduleItem(id: id, rowNumber: 900, date: date, task: id, category: category,
+                estimateMinutes: 15, start: start, stop: stop, status: status)
+        }
+        func analyze(_ tasks: [ScheduleItem], at time: Date = now) -> CoverageGapAnalyzer {
+            CoverageGapAnalyzer(date: day, schedule: tasks, freeTime: [], healthSleep: nil, manualSleep: nil, now: time)
+        }
+        let running = task()
+        let nextMinute = now.addingTimeInterval(60)
+        check(analyze([running]).loggedMinutes == 90, "Running task tracks every elapsed minute, even past its estimate")
+        check(analyze([running], at: nextMinute).loggedMinutes == 91, "Coverage advances without a server refresh")
+        check(analyze([running]).gaps.last?.end == 540, "The running interval is not offered as an unlogged gap")
+        check(analyze([running, task("overlap", start: "09:30")]).loggedMinutes == 90, "Concurrent work counts each minute once")
+        check(analyze([task(stop: "09:45")]).loggedMinutes == 45, "Pausing freezes coverage at the recorded stop")
+        check(analyze([task(stop: "09:45", status: .done)], at: nextMinute).loggedMinutes == 45, "Completed time stays fixed")
+        check(analyze([task(status: .open)]).loggedMinutes == 90, "Legacy open rows with an actual start count as running")
+        check(analyze([task(start: nil, status: .open), task("future", start: "11:00"), task("cancelled", status: .cancelled),
+                       task("unfinished-done", status: .done)]).loggedMinutes == 0, "Unstarted, future, cancelled and malformed completed rows do not invent elapsed time")
+        check(analyze([task(start: "10:30")]).loggedMinutes == 0, "Starting now does not invent a minute")
+        check(analyze([task(date: "2026-10-26", start: "23:45")]).loggedMinutes == 0, "An old unfinished row never fills today from midnight")
+        check(task(date: "2026-10-26", start: "23:45").trackedIntervals(on: "2026-10-26", now: now).isEmpty, "An unfinished historical row cannot invent an end at midnight")
+        let stale = [task("old-morning", date: "2026-08-24", start: "01:36"), task("old-late", date: "2026-10-20", start: "23:04")]
+        check(analyze(stale + [running]).loggedMinutes == 90, "Old in-progress rows cannot turn today's actual session into full-day coverage")
+        check(analyze([task(date: "2026-10-28")]).loggedMinutes == 0, "Tomorrow cannot contribute tracked time today")
+        var snapshot = TrackerSnapshot.empty
+        // Fixed dates keep this regression test independent of the wall clock.
+        snapshot = TrackerSnapshot(serverTime: now, date: day, schedule: [], openTasks: [running], caffeine: [], food: [])
+        check(snapshot.productiveMinutes(now: now) == 90, "Today summary includes running work present only in open tasks")
+        check(analyze(snapshot.coverageSchedule).loggedMinutes == snapshot.productiveMinutes(now: now), "Summary and coverage use identical running intervals")
+        snapshot.schedule = [task(stop: "09:45", status: .done)]
+        check(analyze(snapshot.coverageSchedule).loggedMinutes == 45, "Daily stopped row wins over a stale open copy")
+        snapshot.schedule = []; snapshot.openTasks = [task(category: "Free_time")]
+        check(snapshot.productiveMinutes(now: now) == 0 && analyze(snapshot.coverageSchedule).loggedMinutes == 90, "Ongoing leisure is tracked without being labelled productive")
+        let timeline = TimelineChartEntry.entries(snapshot: snapshot, healthSleep: nil, media: .empty, now: now)
+        let updatedTimeline = TimelineChartEntry.entries(snapshot: snapshot, healthSleep: nil, media: .empty, now: nextMinute)
+        check(timeline.first { $0.task != nil }?.endMinute == 630 && updatedTimeline.first { $0.task != nil }?.endMinute == 631, "Timeline bars grow with actual elapsed time instead of estimates")
+    }
+
+    static func testTimelineHomeWidget() {
+        check(TimelineWidgetDestination.url.scheme == "trackerdashboardmac" && TimelineWidgetDestination.url.host == "timeline",
+            "Native Mac widget opens the installed Mac app's Timeline URL")
+        check(TimelineWidgetDestination.kind == "MacTimelineChartWidget" && TimelineWidgetDestination.displayName == "Tracker Timeline (Mac)",
+            "Native Mac widget is distinguishable from the iPhone widget")
+        check(TimelineWidgetDestination.iPhoneURL.absoluteString == "trackerdashboard://timeline",
+            "The iPhone widget keeps its existing destination")
+        let day = "2026-10-27"
+        let midnight = Date.trackerDateFormatter.date(from: day)!
+        let now = Calendar.current.date(bySettingHour: 13, minute: 25, second: 0, of: midnight)!
+        let sample = TimelineChartWidgetEntry.sample(at: now)
+        check(Set(sample.blocks.map(\.lane)) == Set(TimelineLane.allCases), "Home timeline includes all five app lanes")
+        check(sample.blocks.filter { $0.kind.isPoint }.count == 2, "Coffee and meals appear as Life markers")
+        let running = ScheduleItem(id: "widget-running", rowNumber: 901, date: day, task: "Work", category: "Work",
+            start: "12:00", status: .inProgress)
+        let mediaTask = ScheduleItem(id: "widget-media", rowNumber: 902, date: day, task: "YouTube", category: "Free_time",
+            start: "11:00", stop: "11:15", status: .done)
+        let snapshot = TrackerSnapshot(serverTime: now, date: day, schedule: [running, mediaTask], openTasks: [running], caffeine: [], food: [])
+        let entries = TimelineChartWidgetEntry.timeline(snapshot: snapshot, healthSleep: nil, media: .empty, now: now)
+        check(entries.count == 60 && entries[1].date.timeIntervalSince(entries[0].date) == 60, "Widget precomputes minute updates")
+        check(entries[0].trackedMinutes == 100 && entries[1].trackedMinutes == 101, "Widget coverage includes running minutes without fetching")
+        check(entries[1].blocks.first { $0.task?.id == running.id }?.endMinute == 806, "Widget running bar advances with the clock")
+        check(entries[1].blocks.first { $0.task?.id == mediaTask.id }?.endMinute == 675, "Finished bars remain fixed")
+        check(entries[0].blocks.first { $0.task?.id == mediaTask.id }?.lane == .freeTime, "Leisure tasks appear in Media")
+        check(TimelineTaskSegment.segments(from: entries[0].blocks).allSatisfy { $0.entries.allSatisfy { $0.lane == .tasks } }, "Media does not enter task priority shading")
+        let health = HealthSleepEntry(date: day, intervals: [HealthSleepInterval(id: "night", start: midnight.addingTimeInterval(-3600), end: midnight.addingTimeInterval(7 * 3600))], source: "healthkit", syncedAt: now)
+        let sleepBlocks = TimelineChartEntry.healthSleep(health)
+        check(sleepBlocks.count == 1 && sleepBlocks[0].startMinute == 0 && sleepBlocks[0].endMinute == 420,
+            "Home widget clips Health sleep to its day without inventing tonight's sleep")
+        let manual = SleepEntry(date: day, sleepHours: 8, alarmTime: nil, oversleptHours: nil,
+            sleepStart: "23:00", plannedWake: nil, actualWake: "07:00")
+        let manualBlocks = TimelineChartEntry.sleep(manual)
+        check(manualBlocks.count == 1 && manualBlocks[0].startMinute == 0 && manualBlocks[0].endMinute == 420,
+            "Overnight manual sleep matches the app's wake-day chart")
+        let empty = TrackerSnapshot(serverTime: now, date: day, schedule: [], openTasks: [], caffeine: [], food: [])
+        let emptyEntry = TimelineChartWidgetEntry.make(snapshot: empty, healthSleep: nil, media: .empty, at: now)
+        check(emptyEntry.loggedPercent == 0 && emptyEntry.blocks.allSatisfy { $0.lane == .gaps }, "Empty day shows zero coverage and unlogged gaps")
+        var backlog = snapshot
+        backlog.openTasks += (0..<1500).map {
+            ScheduleItem(id: "backlog-\($0)", rowNumber: 2000 + $0, date: "2000-01-01", task: "Historical backlog", category: "Work", status: .open)
+        }
+        let withBacklog = TimelineChartWidgetEntry.timeline(snapshot: backlog, healthSleep: nil, media: .empty, now: now)
+        check(withBacklog[0].trackedMinutes == entries[0].trackedMinutes
+            && withBacklog[0].blocks.count == entries[0].blocks.count,
+            "A large historical backlog cannot change or inflate the daily widget chart")
+        let atMidnight = TimelineChartWidgetEntry.make(snapshot: empty, healthSleep: nil, media: .empty, at: midnight)
+        check(atMidnight.loggedPercent == 0, "Widget coverage is defined at midnight")
+    }
+
+    static func testMacWidgetKeychain() throws {
+        let fixture = Data("fake-existing-token".utf8)
+        let memory = MemoryKeychain(); memory.legacy = fixture
+        let store = memory.store()
+        check(store.token(allowInteraction: false) == "fake-existing-token", "A locked shared store can fall back to the existing login credential")
+        check(memory.shared == nil && memory.writes.isEmpty, "Noninteractive probes do not migrate or rewrite credentials")
+        check(memory.reads.count == 2 && memory.reads.allSatisfy {
+            ($0[kSecUseAuthenticationContext as String] as? LAContext)?.interactionNotAllowed == true
+        }, "Widget Keychain reads never prompt")
+        check(memory.reads[0][kSecAttrAccessGroup as String] as? String == "TESTTEAM.com.chriskremer.TrackerDashboard"
+            && memory.reads[0][kSecUseDataProtectionKeychain as String] as? Bool == true,
+            "Shared reads explicitly select the entitled data-protection Keychain")
+        check(memory.reads[1][kSecUseAuthenticationUI as String] as? String == kSecUseAuthenticationUIFail as String,
+            "Legacy Mac Keychain probes explicitly forbid authentication UI")
+        check(memory.reads[1][kSecAttrAccessGroup as String] == nil
+            && memory.reads[1][kSecUseDataProtectionKeychain as String] == nil,
+            "Legacy fallback does not accidentally request the new access group")
+        check(store.token() == "fake-existing-token" && memory.shared == fixture && memory.legacy == fixture,
+            "Authorized reads migrate securely while retaining the legacy item for rollback")
+        check(memory.writes.last?[kSecAttrAccessible as String] as? String == kSecAttrAccessibleAfterFirstUnlock as String,
+            "The shared credential is available after first unlock")
+        memory.reads = []
+        check(store.token(allowInteraction: false) == "fake-existing-token" && memory.reads.count == 1,
+            "Native widgets read the migrated credential without touching the legacy item")
+        try store.saveToken("fake-updated-token")
+        check(memory.shared == Data("fake-updated-token".utf8) && memory.legacy == fixture,
+            "New shared saves leave the rollback credential intact")
+        let failed = MemoryKeychain(); failed.legacy = fixture; failed.failSharedWrites = true
+        check(failed.store().token() == "fake-existing-token" && failed.shared == nil,
+            "A migration failure cannot disconnect an already connected Mac")
+        var threw = false
+        do { try failed.store().saveToken("fake-new-token") } catch { threw = true }
+        check(threw, "Explicit saves report shared Keychain failures")
+        let local = MemoryKeychain(); local.legacy = fixture
+        let localStore = local.store(group: nil)
+        check(localStore.token() == "fake-existing-token" && local.reads.count == 1 && local.writes.isEmpty,
+            "Unentitled local builds retain their original Keychain behavior")
+        try localStore.saveToken("fake-local-token")
+        check(local.legacy == Data("fake-local-token".utf8) && local.shared == nil,
+            "Unentitled saves never claim shared access")
+        let empty = MemoryKeychain()
+        check(empty.store().token() == nil && empty.writes.isEmpty, "Missing credentials are never fabricated")
+    }
+
+    static func testWidgetStartupSettings() {
+        let hostDefaults = UserDefaults(suiteName: "host-startup-\(UUID())")!
+        let widgetDefaults = UserDefaults(suiteName: "widget-startup-\(UUID())")!
+        let shared = UserDefaults(suiteName: "group-startup-\(UUID())")!
+        let widget = AppSettings(defaults: widgetDefaults, sharedDefaults: shared, existingToken: { nil },
+            publishesSharedConfiguration: false)
+        check(widget.usesLocalTestData && shared.object(forKey: AppSettings.testDataModeKey) == nil,
+            "A widget starting first cannot publish its fallback test mode into the host's account")
+        check(shared.object(forKey: "refreshIntervalMinutes") == nil && shared.object(forKey: "apiBaseURL") == nil,
+            "A widget cannot publish default configuration over its host")
+        hostDefaults.set("https://connected-host.invalid", forKey: "apiBaseURL")
+        hostDefaults.set(45, forKey: "refreshIntervalMinutes")
+        let host = AppSettings(defaults: hostDefaults, sharedDefaults: shared, existingToken: { "fake-existing" })
+        check(widget.usesLocalTestData && !widget.sharedCacheUsesLocalTestData,
+            "The cache selects live host mode even before the long-lived widget reloads")
+        widget.reloadSharedWidgetConfiguration()
+        check(!widget.usesLocalTestData && widget.apiBaseURL == host.apiBaseURL && widget.refreshIntervalMinutes == 45,
+            "A warm widget adopts the host's real connection and interval on its next request")
+        widget.apiBaseURL = "https://stale-widget.invalid"; widget.refreshIntervalMinutes = 10
+        check(shared.string(forKey: "apiBaseURL") == host.apiBaseURL && shared.integer(forKey: "refreshIntervalMinutes") == 45,
+            "Widget-side configuration changes cannot overwrite the host's shared settings")
+        widget.reloadSharedWidgetConfiguration()
+        check(widget.apiBaseURL == host.apiBaseURL && widget.refreshIntervalMinutes == 45,
+            "Repeated widget requests recover the authoritative host configuration")
+    }
+
+    static func testWidgetUnavailableData(directory: URL) async throws {
+        let defaults = UserDefaults(suiteName: "widget-missing-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [RefreshFixtureProtocol.self]
+        let api = TrackerAPIClient(session: URLSession(configuration: configuration), settings: settings, usesTestData: false,
+            tokenOverride: "fake-token", baseURLOverride: "https://widget-missing.invalid", allowsKeychainInteraction: false)
+        let cache = SharedCache(directory: directory.appendingPathComponent("no-cache"))
+        let loader = WidgetSnapshotLoader(cache: cache, apiClient: api, minimumFetchInterval: 0, settings: settings)
+        RefreshFixtureProtocol.fail = true; RefreshFixtureProtocol.hold = false
+        check(await loader.loadAvailableSnapshot() == nil, "A failed fetch without a cache is unavailable, not an invented empty day")
+        let missing = TimelineChartWidgetEntry.unavailable(at: Date())
+        check(!missing.isAvailable && missing.blocks.isEmpty, "Missing data has no fabricated all-day gaps chart")
+        var empty = TrackerSnapshot.empty; empty.schedule = []; empty.openTasks = []
+        RefreshFixtureProtocol.payload = try TrackerJSON.encoder.encode(empty); RefreshFixtureProtocol.fail = false
+        let actual = await loader.loadAvailableSnapshot()
+        check(actual != nil && actual!.schedule.isEmpty, "A genuine empty backend day remains available")
+        let actualEntry = TimelineChartWidgetEntry.make(snapshot: actual!, healthSleep: nil, media: .empty, at: Date())
+        check(actualEntry.isAvailable && actualEntry.loggedPercent == 0, "A genuinely untracked day still shows real zero coverage")
+        let blockedPath = directory.appendingPathComponent("not-a-directory")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: blockedPath)
+        let blocked = WidgetSnapshotLoader(cache: SharedCache(directory: blockedPath), apiClient: api,
+            minimumFetchInterval: 0, settings: settings)
+        check(await blocked.loadAvailableSnapshot() != nil, "A cache persistence failure cannot discard valid fetched widget data")
+        let fixtureCache = SharedCache(directory: directory.appendingPathComponent("atomic"))
+        try fixtureCache.saveSnapshot(empty)
+        let writer = Task.detached {
+            for _ in 0..<80 { try fixtureCache.saveSnapshot(empty) }
+        }
+        var missingReads = 0
+        for _ in 0..<600 { if fixtureCache.loadSnapshot() == nil { missingReads += 1 } }
+        try await writer.value
+        check(missingReads == 0, "A concurrent widget reader never sees the snapshot missing during a cache replacement")
+    }
+
+    static func testReadingAllowance() throws {
+        let day = "2026-10-31"
+        let base = Date.trackerDateFormatter.date(from: day)!
+        let now = Calendar.current.date(bySettingHour: 12, minute: 45, second: 0, of: base)!
+        let stamp = ISO8601DateFormatter(); stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var book = ScheduleItem(id: "reading-live", rowNumber: 500, date: day, task: "Book (Author)", category: "Personal", estimateMinutes: 360, status: .open, taskId: "book")
+        book.readingProgress = ReadingProgress(loggedBeforeDateMinutes: 330, loggedOnDateMinutes: 0, calculatedAt: stamp.string(from: now))
+        check(book.estimateMinutes == 360 && book.sessionEstimateMinutes == 30, "Full book stays editable while today's budget uses lifetime reading")
+        check(book.remainingEstimateMinutes(at: now) == 30, "Six hours less five and a half leaves thirty minutes")
+        book.readingProgress?.loggedBeforeDateMinutes = 0
+        book.readingProgress?.loggedOnDateMinutes = 45
+        check(book.sessionEstimateMinutes == 60 && book.remainingEstimateMinutes(at: now) == 15, "Earlier sessions today reduce the same one-hour daily budget")
+        book.status = .inProgress; book.start = "12:00"
+        book.readingProgress?.liveRowId = book.id; book.readingProgress?.liveDate = day; book.readingProgress?.liveStart = book.start
+        check(book.remainingEstimateMinutes(at: now.addingTimeInterval(60)) == 14, "Reading budget ticks live from a fractional-second server timestamp")
+        book.stop = "12:46"
+        check(book.remainingEstimateMinutes(at: now.addingTimeInterval(600)) == 14, "Optimistic pause freezes book progress")
+        book.stop = nil
+        check(book.remainingEstimateMinutes(at: now.addingTimeInterval(3600)) == 0, "Overruns cannot create negative remaining work")
+        book.readingProgress?.loggedBeforeDateMinutes = 400
+        check(book.remainingEstimateMinutes(at: now) == 0, "Finished estimate stays at zero")
+        let restored = try TrackerJSON.decoder.decode(ScheduleItem.self, from: TrackerJSON.encoder.encode(book))
+        check(restored == book, "Reading metadata survives the shared cache")
+        book.readingProgress = nil
+        check(book.sessionEstimateMinutes == 360 && book.remainingEstimateMinutes(at: now) == 315, "Ordinary task estimates keep their previous behavior")
+        print("Reading allowance checks passed")
+    }
+
     static func main() async throws {
+        try testReadingAllowance()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
         let store = LocalTestStore(directory: directory)
         let configuration = URLSessionConfiguration.ephemeral
@@ -49,10 +404,29 @@ struct LocalTestStoreTests {
         let projectAPI = TrackerAPIClient(session: session, settings: settings,
             testStore: LocalTestStore(directory: directory.appendingPathComponent("projects")))
         try await testProjects(api: projectAPI, today: date)
+        try await testHealthSleepSync(session: session, settings: settings, directory: directory.appendingPathComponent("health-sleep"), date: date)
+        try await testHealthSleepController(session: session, directory: directory.appendingPathComponent("health-controller"), date: date)
+        try await testScheduledTaskKeepsToday(session: session, directory: directory.appendingPathComponent("scheduled-task"), date: date)
+        try await testProjectConflictRecovery(session: session, directory: directory.appendingPathComponent("project-conflicts"))
+        try await testAutomaticRefresh(session: session, directory: directory.appendingPathComponent("automatic-refresh"))
+        try await testWidgetRefresh(directory: directory.appendingPathComponent("widget-refresh"))
+        testLiveCoverage()
+        testTimelineHomeWidget()
+        testWidgetStartupSettings()
+        testStatusWidgetCompletion()
+        testWidgetDashboardSelection()
+        testLiveCategoryMix()
+        try await testWidgetUnavailableData(directory: directory.appendingPathComponent("widget-data-availability"))
+        try testMacWidgetKeychain()
         check(TrackerTime.unionMinutes([60..<120, 90..<150, 150..<180]) == 120, "Overlaps count only once")
         check(TrackerTime.unionMinutes([]) == 0, "Empty union")
-        check(TrackerTime.laneAssignments([0..<60, 30..<90, 60..<120]) == [0, 1, 0], "Overlaps have separate lanes; adjacent intervals reuse lanes")
-        check(TrackerTime.laneAssignments([60..<120, 0..<60]) == [0, 0], "Lane packing accepts unsorted entries")
+        let layers = [0..<60, 30..<90, 60..<120]
+        check(TrackerTime.timelineSelection(layers, minute: 40, selected: nil) == 1, "Top entry is selected first")
+        check(TrackerTime.timelineSelection(layers, minute: 40, selected: 1) == 0, "Click again for the covered entry")
+        check(TrackerTime.timelineSelection(layers, minute: 60, selected: 2) == 1, "Adjacent entries do not overlap")
+        check(TrackerTime.timelineSelection([], minute: 40, selected: nil) == nil, "Empty lane")
+        await testInsightsHistory()
+        testSleepCalculations()
         check(TrackerTime.minute("24:00") == 1440 && TrackerTime.minute("24:01") == nil, "Midnight boundary is validated")
         check(TrackerTime.label(195) == "3h 15m", "Workload duration format")
         let overnight = FreeTimeEntry(id: "overnight", date: date, label: "YouTube", durationMinutes: 60, time: nil, start: "23:30", end: "00:30")
@@ -82,6 +456,9 @@ struct LocalTestStoreTests {
         metrics.schedule = [done, overlapping, pausedInterval, leisure]
         let endOfDay = Date.trackerDateFormatter.date(from: date)!.addingTimeInterval(23 * 3600)
         check(metrics.productiveMinutes(now: endOfDay) == 35, "Actual productive intervals union; paused work included; free time excluded")
+        let split = metrics.productiveBreakdown(now: endOfDay)
+        check(split.hours.count == 24 && split.hours.reduce(0, +) == 35 && split.categories.map(\.minutes).reduce(0, +) == 35,
+              "Hourly and category charts count concurrent work once")
         check(metrics.finishedTaskCount == 3, "Paused intervals do not count as finished tasks")
         leisure.category = " Media "
         metrics.schedule = [done, overlapping, pausedInterval, leisure]
@@ -141,10 +518,578 @@ struct LocalTestStoreTests {
         check(separate.openTasks.count == 3 && separate.food.isEmpty, "Separate install has separate dataset")
 
         // Existing connected installs must continue to use the remote transport.
-        let remote = TrackerAPIClient(session: session, settings: owner, testStore: store)
+        let remote = TrackerAPIClient(session: session, settings: owner, testStore: store, tokenOverride: "fake-owner-token")
         do { _ = try await remote.fetchSnapshot(); fatalError("Stub should reject network") } catch {}
         check(RejectNetwork.count == 1, "Connected-account transport remains unchanged")
-        print("PASS: isolated transport, persistence, task lifecycle, date filtering, autocomplete, concurrent writes, and account separation")
+        try await testConnectionSwitch(session: session, store: store)
+        print("PASS: isolated transport, persistence, task lifecycle, date filtering, autocomplete, concurrent writes, account separation, connection switching, Health sleep sync, future-task dashboard regression, safe project conflict recovery, adaptive app polling, and fresh widget data")
+    }
+
+    static func testConnectionSwitch(session: URLSession, store: LocalTestStore) async throws {
+        let defaults = UserDefaults(suiteName: "tracker-connect-tests-\(UUID())")!
+        var savedToken: String?
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil },
+            saveConnectionToken: { savedToken = $0 })
+        let client = TrackerAPIClient(session: session, settings: settings, testStore: store,
+            tokenOverride: "fake-connection-token")
+        _ = try await client.fetchSnapshot()
+        let networkBeforeConnection = RejectNetwork.count
+        try settings.connectToBackend(baseURL: "https://example.invalid", token: "fake-connection-token")
+        check(savedToken == "fake-connection-token", "Connection saves the token before changing mode")
+        check(!settings.usesLocalTestData && defaults.bool(forKey: AppSettings.testDataModeKey) == false,
+            "Connection switches and persists backend mode")
+        do { _ = try await client.fetchSnapshot(); preconditionFailure("Connected client used local data") }
+        catch let error as URLError { check(error.code == .notConnectedToInternet, "Remote transport was attempted") }
+        check(RejectNetwork.count == networkBeforeConnection + 1, "Existing clients switch without restarting the app")
+        let relaunched = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        check(!relaunched.usesLocalTestData && relaunched.apiBaseURL == "https://example.invalid", "Connection survives relaunch")
+
+        let failedDefaults = UserDefaults(suiteName: "tracker-connect-failed-\(UUID())")!
+        let failed = AppSettings(defaults: failedDefaults, sharedDefaults: failedDefaults, existingToken: { nil },
+            saveConnectionToken: { _ in throw KeychainError.unhandledStatus(errSecAuthFailed) })
+        let previousURL = failed.apiBaseURL
+        do { try failed.connectToBackend(baseURL: "https://example.invalid", token: "fake-token"); preconditionFailure("Keychain failure was ignored") }
+        catch KeychainError.unhandledStatus(_) {}
+        check(failed.usesLocalTestData && failed.apiBaseURL == previousURL && failedDefaults.bool(forKey: AppSettings.testDataModeKey),
+            "Credential save failure leaves the existing dataset and URL unchanged")
+    }
+
+    static func testHealthSleepSync(session: URLSession, settings: AppSettings, directory: URL, date: String) async throws {
+        check(!settings.syncHealthSleepEnabled, "Health uploads require an explicit opt-in")
+        let phone = TrackerAPIClient(session: session, settings: settings, testStore: LocalTestStore(directory: directory))
+        let day = Date.trackerDateFormatter.date(from: date)!
+        let start = day.addingTimeInterval(-3600)
+        let end = day.addingTimeInterval(7 * 3600)
+        let sleep = HealthSleepEntry(date: date, intervals: [HealthSleepInterval(id: "night", start: start, end: end)],
+            source: "healthkit", syncedAt: Date(), phases: [HealthSleepPhaseInterval(id: "deep", phase: .deep, start: start, end: day)])
+        let manual = try await phone.upsertSleep(SleepRequest(date: date, sleepHours: 7.5, alarmTime: "07:00", plannedWake: "07:30"))
+        let uploaded = try await phone.syncHealthSleep(sleep)
+        check(uploaded.hasSameSleepData(as: sleep), "Health upload retains overnight intervals and stages")
+        let mac = TrackerAPIClient(session: session, settings: settings, testStore: LocalTestStore(directory: directory))
+        let snapshot = try await mac.fetchSnapshot(date: date)
+        check(snapshot.healthSleep?.hasSameSleepData(as: sleep) == true, "Another client loads Health sleep in its snapshot")
+        check(snapshot.sleep == manual, "Health sleep cannot overwrite manual sleep, alarms, or plans")
+        let anotherDay = try await mac.fetchSnapshot(date: "2000-01-01")
+        check(anotherDay.healthSleep == nil, "Sleep stays scoped to its recorded day")
+        var older = sleep; older.syncedAt = sleep.syncedAt.addingTimeInterval(-3600); older.phases = []
+        let afterRetry = try await mac.syncHealthSleep(older)
+        check(afterRetry.hasSameSleepData(as: sleep), "A delayed retry cannot replace newer sleep")
+        var changedTimestamp = sleep; changedTimestamp.syncedAt = Date().addingTimeInterval(60)
+        check(changedTimestamp.hasSameSleepData(as: sleep), "Unchanged Health reads do not require duplicate uploads")
+        var legacy = try JSONSerialization.jsonObject(with: TrackerJSON.encoder.encode(snapshot)) as! [String: Any]
+        legacy.removeValue(forKey: "healthSleep")
+        let decoded = try TrackerJSON.decoder.decode(TrackerSnapshot.self, from: JSONSerialization.data(withJSONObject: legacy))
+        check(decoded.healthSleep == nil && decoded.sleep == manual, "Snapshots from an older backend remain readable")
+    }
+
+    @MainActor
+    static func testAutomaticRefresh(session: URLSession, directory: URL) async throws {
+        let now = Date()
+        let today = Date.trackerDateFormatter.string(from: now)
+        let defaults = UserDefaults(suiteName: "tracker-refresh-tests-\(UUID())")!
+        let group = UserDefaults(suiteName: "tracker-refresh-group-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: group, existingToken: { nil })
+        settings.refreshIntervalMinutes = 30
+        let api = TrackerAPIClient(session: session, settings: settings, testStore: LocalTestStore(directory: directory))
+        let task = try await api.createTask(CreateTaskRequest(date: today, task: "Running polling fixture", category: "Work"))
+        _ = try await api.updateTask(rowNumber: task.rowNumber, patch: TaskPatchRequest(start: "00:00", status: .inProgress, clearsStop: true))
+        let cache = SharedCache(directory: directory.appendingPathComponent("cache"))
+        let controller = SyncController(cache: cache, apiClient: api, settings: settings, updateSleepReminder: { _ in })
+        controller.snapshot = try await api.fetchSnapshot(date: today)
+        check(controller.automaticRefreshInterval == 300, "Running tasks use five-minute checks")
+        controller.syncState.lastSuccessfulSync = now.addingTimeInterval(-299)
+        check(!(await controller.refreshIfNeeded(now: now)), "A recent check is not repeated early")
+        _ = try await api.completeTask(rowNumber: task.rowNumber, source: "other-device", stop: "00:05")
+        check(await controller.refreshIfNeeded(now: now.addingTimeInterval(2)), "A running task is rechecked after five minutes")
+        check(!controller.snapshot.hasRunningTask() && controller.automaticRefreshInterval == 1800,
+            "A completion on another device stops the local running state and restores the idle interval")
+        check(!(await controller.refreshIfNeeded(now: now.addingTimeInterval(303))), "Idle tasks do not keep polling every five minutes")
+        _ = try await api.updateTask(rowNumber: task.rowNumber, patch: TaskPatchRequest(start: "00:00", status: .inProgress, clearsStop: true))
+        check(await controller.refreshIfNeeded(force: true), "Returning to the app can force an immediate check")
+        check(controller.snapshot.hasRunningTask(), "Activation discovers a task started on another device")
+
+        var fixture = controller.snapshot
+        fixture.openTasks = [ScheduleItem(id: "paused", rowNumber: 900, date: today, task: "Paused", category: "Work",
+            start: "00:00", stop: "00:05", status: .inProgress)]
+        check(fixture.refreshInterval(configuredMinutes: 30, now: now) == 1800, "Paused tasks do not count as running")
+        let tomorrow = Date.trackerDateFormatter.string(from: Calendar.current.date(byAdding: .day, value: 1, to: now)!)
+        fixture.openTasks[0].date = tomorrow; fixture.openTasks[0].stop = nil
+        check(!fixture.hasRunningTask(at: now), "Future scheduled starts do not trigger running checks")
+        fixture.openTasks[0].date = Date.trackerDateFormatter.string(from: Calendar.current.date(byAdding: .day, value: -1, to: now)!)
+        check(fixture.refreshInterval(configuredMinutes: 30, now: now) == 300, "An overnight task remains eligible for frequent checks")
+        check(fixture.refreshInterval(configuredMinutes: -1, now: now) == 300, "Invalid saved intervals cannot create a tight polling loop")
+
+        settings.apiBaseURL = "https://widget-config.invalid"
+        settings.refreshIntervalMinutes = 45
+        let widgetDefaults = UserDefaults(suiteName: "tracker-widget-config-\(UUID())")!
+        let widgetSettings = AppSettings(defaults: widgetDefaults, sharedDefaults: group, existingToken: { nil })
+        check(widgetSettings.apiBaseURL == settings.apiBaseURL && widgetSettings.refreshIntervalMinutes == 45,
+            "Widgets receive the app's configured backend and idle refresh interval")
+    }
+
+    @MainActor
+    static func testWidgetRefresh(directory: URL) async throws {
+        let now = Date(), today = Date.trackerDateFormatter.string(from: Date())
+        let defaults = UserDefaults(suiteName: "tracker-widget-tests-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RefreshFixtureProtocol.self]
+        let api = TrackerAPIClient(session: URLSession(configuration: configuration), settings: settings, usesTestData: false,
+            tokenOverride: "fake-token", baseURLOverride: "https://widget-refresh.invalid", allowsKeychainInteraction: false)
+        var running = TrackerSnapshot.empty
+        let task = ScheduleItem(id: "running", rowNumber: 900, date: today, task: "Widget fixture", category: "Work", start: "00:00", status: .inProgress)
+        running.schedule = [task]; running.openTasks = [task]
+        var done = running; done.schedule[0].stop = "00:05"; done.schedule[0].status = .done; done.openTasks = []
+        let cache = SharedCache(directory: directory.appendingPathComponent("cache"))
+        try cache.saveSnapshot(running)
+        RefreshFixtureProtocol.payload = try TrackerJSON.encoder.encode(done)
+        RefreshFixtureProtocol.fail = false; RefreshFixtureProtocol.hold = false; RefreshFixtureProtocol.snapshotRequests = 0
+        let loader = WidgetSnapshotLoader(cache: cache, apiClient: api, minimumFetchInterval: 0, settings: settings)
+        let fetched = await loader.loadSnapshot()
+        check(fetched.schedule[0].status == .done && cache.loadSnapshot()?.openTasks.isEmpty == true,
+            "Widget refresh fetches a remote completion rather than redrawing stale running cache")
+        check(RefreshFixtureProtocol.snapshotRequests == 1 && cache.loadSyncState().lastSuccessfulSync != nil,
+            "A widget performs and records a real status check")
+        try cache.saveSnapshot(running)
+        RefreshFixtureProtocol.fail = true
+        let previousSync = cache.loadSyncState().lastSuccessfulSync
+        let offline = await loader.loadSnapshot()
+        check(offline == cache.loadSnapshot() && offline.hasRunningTask() && cache.loadSyncState().lastSuccessfulSync == previousSync,
+            "Failed widget fetches keep the last known data without claiming a successful check")
+        RefreshFixtureProtocol.fail = false
+        var paused = running; paused.schedule[0].stop = "00:05"; paused.openTasks = paused.schedule
+        try cache.saveSnapshot(paused)
+        let pendingBaseline = cache.loadSnapshot()!
+        try cache.appendPendingOperation(PendingOperation(kind: .stopTask, payload: Data()))
+        let requests = RefreshFixtureProtocol.snapshotRequests
+        let pending = await loader.loadSnapshot()
+        check(pending == pendingBaseline && RefreshFixtureProtocol.snapshotRequests == requests,
+            "Widget polling does not overwrite queued local task actions")
+        try cache.saveSyncState(.empty)
+
+        try cache.saveSnapshot(running)
+        let queuedCreates = (0..<3).map { _ in PendingOperation(kind: .createTask, payload: Data("queued-create-fixture".utf8), createdAt: now.addingTimeInterval(-86400)) }
+        var blockedByCreates = SyncState.empty
+        blockedByCreates.pendingOperations = queuedCreates
+        blockedByCreates.lastError = "Old failed save"
+        try cache.saveSyncState(blockedByCreates)
+        let savedQueuedCreates = cache.loadSyncState().pendingOperations
+        let recovered = await loader.loadSnapshot()
+        check(recovered.openTasks.isEmpty && cache.loadSyncState().pendingOperations == savedQueuedCreates,
+            "Old queued creates cannot freeze widget status; their exact saved requests remain intact")
+        check(cache.loadSyncState().lastError == nil, "A successful widget read clears the previous read error")
+        try cache.saveSyncState(.empty)
+
+        // A local action while a widget's server read is in flight wins over that read.
+        try cache.saveSnapshot(running)
+        RefreshFixtureProtocol.hold = true
+        var ready = RefreshFixtureProtocol.nextRequest().makeAsyncIterator()
+        let staleRead = Task { await loader.loadSnapshot() }
+        _ = await ready.next()
+        try cache.upsertTask(paused.schedule[0])
+        RefreshFixtureProtocol.hold = false; RefreshFixtureProtocol.release()
+        let preserved = await staleRead.value
+        check(preserved.schedule[0].stop == "00:05" && preserved.schedule[0].status == .inProgress,
+            "A late widget response cannot erase a newer local pause")
+
+        let sharedCache = SharedCache(directory: directory.appendingPathComponent("coalesced"))
+        try sharedCache.saveSnapshot(running)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-600)],
+            ofItemAtPath: directory.appendingPathComponent("coalesced/snapshot.json").path)
+        let sharedLoader = WidgetSnapshotLoader(cache: sharedCache, apiClient: api, settings: settings)
+        RefreshFixtureProtocol.snapshotRequests = 0; RefreshFixtureProtocol.hold = true
+        var sharedReady = RefreshFixtureProtocol.nextRequest().makeAsyncIterator()
+        let first = Task { await sharedLoader.loadSnapshot() }
+        _ = await sharedReady.next()
+        let second = Task { await sharedLoader.loadSnapshot() }
+        RefreshFixtureProtocol.hold = false; RefreshFixtureProtocol.release()
+        let a = await first.value, b = await second.value
+        check(a.schedule[0].status == .done && b.schedule[0].status == .done && RefreshFixtureProtocol.snapshotRequests == 1,
+            "Several widgets share one fetch instead of duplicating simultaneous requests")
+
+        // An older app request finishing last cannot restore a completed task.
+        let controller = SyncController(cache: cache, apiClient: api, settings: settings, updateSleepReminder: { _ in })
+        RefreshFixtureProtocol.payload = try TrackerJSON.encoder.encode(running); RefreshFixtureProtocol.hold = true
+        var oldReady = RefreshFixtureProtocol.nextRequest().makeAsyncIterator()
+        let oldRequest = Task { await controller.refresh() }
+        _ = await oldReady.next()
+        RefreshFixtureProtocol.payload = try TrackerJSON.encoder.encode(done); RefreshFixtureProtocol.hold = false
+        await controller.refresh()
+        RefreshFixtureProtocol.release()
+        await oldRequest.value
+        check(controller.snapshot.schedule[0].status == .done && cache.loadSnapshot()?.schedule[0].status == .done && !controller.isRefreshing,
+            "Overlapping app checks retain the newest response instead of resurrecting a running task")
+    }
+
+    @MainActor
+    static func testProjectConflictRecovery(session: URLSession, directory: URL) async throws {
+        let defaults = UserDefaults(suiteName: "tracker-project-conflicts-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let api = TrackerAPIClient(session: session, settings: settings, testStore: LocalTestStore(directory: directory))
+        var initial = try await api.fetchProjects()
+        let existing = TrackerProject(name: "Existing project", category: "Work")
+        initial.projects = [existing]
+        initial = try await api.saveProjects(initial)
+        let controller = SyncController(cache: SharedCache(directory: directory.appendingPathComponent("cache")),
+            apiClient: api, settings: settings, updateSleepReminder: { _ in })
+        controller.projectCatalog = initial; controller.projectsLoaded = true
+        var phone = initial
+        phone.projects[0].name = "Renamed on phone"
+        phone.groups = [ProjectGroup(projectId: existing.id, name: "Phone group")]
+        phone.memberships = [ProjectMembership(taskId: "fixture-stable-task", projectId: existing.id,
+            checklist: [ProjectChecklistItem(title: "Phone checklist")])]
+        phone = try await api.saveProjects(phone)
+
+        let newProject = TrackerProject(name: "New project from Mac", category: "Personal")
+        let created = await controller.saveProject(newProject)
+        check(created && controller.projectError == nil, "New project automatically recovers from a stale revision")
+        let saved = try await api.fetchProjects()
+        check(saved.projects.contains(newProject) && saved.projects.contains(phone.projects[0]), "Recovery preserves another device's project edits")
+        check(saved.groups == phone.groups && saved.memberships == phone.memberships, "Recovery cannot overwrite groups, task membership, or checklists")
+
+        // Simulate retrying after a committed save whose response was lost.
+        controller.projectCatalog = initial
+        let repeated = await controller.saveProject(newProject)
+        let afterRepeat = try await api.fetchProjects()
+        check(repeated && afterRepeat.revision == saved.revision && afterRepeat.projects.filter { $0.id == newProject.id }.count == 1,
+            "Retrying the same draft cannot create a duplicate project")
+
+        let original = afterRepeat.projects.first { $0.id == existing.id }!
+        var localEdit = original; localEdit.name = "My draft name"
+        var remoteEdit = afterRepeat
+        remoteEdit.projects[remoteEdit.projects.firstIndex { $0.id == existing.id }!].category = "Changed on phone"
+        remoteEdit = try await api.saveProjects(remoteEdit)
+        let overwritten = await controller.saveProject(localEdit, replacing: original)
+        let afterConflict = try await api.fetchProjects()
+        check(!overwritten && controller.projectError != nil && afterConflict.projects == remoteEdit.projects,
+            "A genuine edit conflict does not overwrite the other device or claim success")
+
+        let currentOriginal = afterConflict.projects.first { $0.id == existing.id }!
+        var safeEdit = currentOriginal; safeEdit.name = "Safely renamed"
+        var unrelated = afterConflict
+        unrelated.projects[unrelated.projects.firstIndex { $0.id == newProject.id }!].name = "Other project changed remotely"
+        unrelated = try await api.saveProjects(unrelated)
+        let edited = await controller.saveProject(safeEdit, replacing: currentOriginal)
+        let afterEdit = try await api.fetchProjects()
+        check(edited && afterEdit.projects.contains(safeEdit)
+            && afterEdit.projects.contains(where: { $0.id == newProject.id && $0.name == "Other project changed remotely" }),
+            "An unrelated remote change does not block editing a project")
+
+        var removed = afterEdit
+        removed.projects.removeAll { $0.id == existing.id }
+        removed.groups.removeAll { $0.projectId == existing.id }
+        removed.memberships.removeAll { $0.projectId == existing.id }
+        _ = try await api.saveProjects(removed)
+        var deletedDraft = safeEdit; deletedDraft.name = "Draft after remote removal"
+        let restored = await controller.saveProject(deletedDraft, replacing: safeEdit)
+        let afterRemoval = try await api.fetchProjects()
+        check(!restored && !afterRemoval.projects.contains(where: { $0.id == existing.id }), "A retry cannot resurrect a remotely removed project")
+        controller.projectCatalog = afterEdit
+        let unchangedRemovedProject = await controller.saveProject(safeEdit, replacing: safeEdit)
+        check(!unchangedRemovedProject, "An unchanged cached draft must verify the server before claiming it was saved")
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ContinualProjectConflict.self]
+        ContinualProjectConflict.saves = 0; ContinualProjectConflict.reads = 0
+        let conflictingAPI = TrackerAPIClient(session: URLSession(configuration: configuration), settings: settings,
+            usesTestData: false, tokenOverride: "fake-token", baseURLOverride: "https://project-conflict.invalid")
+        let busy = SyncController(cache: SharedCache(directory: directory.appendingPathComponent("busy-cache")),
+            apiClient: conflictingAPI, settings: settings, updateSleepReminder: { _ in })
+        busy.projectsLoaded = true
+        let exhausted = await busy.saveProject(TrackerProject(name: "Kept draft", category: "Work"))
+        check(!exhausted && ContinualProjectConflict.saves == 3 && !busy.projectBusy && busy.projectError != nil,
+            "Continuous remote changes stop after a bounded retry instead of looping or discarding the draft")
+    }
+
+    @MainActor
+    static func testScheduledTaskKeepsToday(session: URLSession, directory: URL, date: String) async throws {
+        let defaults = UserDefaults(suiteName: "tracker-scheduled-task-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let api = TrackerAPIClient(session: session, settings: settings, testStore: LocalTestStore(directory: directory.appendingPathComponent("store")))
+        let cache = SharedCache(directory: directory.appendingPathComponent("cache"))
+        var reminderDates: [String] = []
+        let controller = SyncController(cache: cache, apiClient: api, settings: settings,
+            updateSleepReminder: { reminderDates.append($0.date) })
+        _ = try await api.upsertSleep(SleepRequest(date: date, sleepHours: 8, actualWake: "07:00"))
+        _ = try await api.logFood(FoodRequest(date: date, time: "12:00", mealContext: "Lunch", item: "Fixture meal"))
+        let today = try await api.fetchSnapshot(date: date)
+        controller.snapshot = today
+        try cache.saveSnapshot(today)
+        let existingIDs = Set(today.todayOpenTasks.map(\.id))
+        let tomorrow = Date.trackerDateFormatter.string(from: Calendar.current.date(byAdding: .day, value: 1, to: Date())!)
+
+        let saved = await controller.createTask(CreateTaskRequest(date: tomorrow, task: "Tomorrow only", category: "Work"))
+        check(saved, "Future task saves successfully")
+        check(controller.snapshot.date == date && Set(controller.snapshot.todayOpenTasks.map(\.id)) == existingIDs,
+            "Creating tomorrow's task immediately keeps today's complete task list visible")
+        check(controller.snapshot.food == today.food && controller.snapshot.sleep == today.sleep,
+            "Scheduling a task does not replace today's logs")
+        check(cache.loadSnapshot()?.date == date && Set(cache.loadSnapshot()!.schedule.map(\.id)) == Set(today.schedule.map(\.id)),
+            "The shared widget cache remains scoped to today")
+        let future = try await api.fetchSnapshot(date: tomorrow)
+        check(future.schedule.contains { $0.task == "Tomorrow only" }, "The task retains tomorrow's scheduled date")
+
+        var catalog = try await api.fetchProjects()
+        let project = TrackerProject(name: "Future project", category: "Work")
+        catalog.projects.append(project)
+        catalog = try await api.saveProjects(catalog)
+        controller.projectCatalog = catalog; controller.projectsLoaded = true
+        let assigned = await controller.createTask(CreateTaskRequest(date: tomorrow, task: "Tomorrow in project", category: "Work"), projectId: project.id)
+        check(assigned && controller.snapshot.date == date && Set(controller.snapshot.todayOpenTasks.map(\.id)) == existingIDs,
+            "Project assignment does not switch the dashboard to the new task's date")
+        check(controller.projectCatalog.activeTasks(projectId: project.id, on: date).contains { $0.task == "Tomorrow in project" && $0.date == tomorrow },
+            "The project still includes its upcoming task")
+        let current = await controller.createTask(CreateTaskRequest(date: date, task: "New task for today", category: "Work"))
+        check(current && controller.snapshot.todayOpenTasks.count == existingIDs.count + 1,
+            "A task created for today appears immediately alongside existing tasks")
+        check(!reminderDates.isEmpty && reminderDates.allSatisfy { $0 == date }, "Save refreshes never schedule reminders against tomorrow's snapshot")
+
+        let offlineConfiguration = URLSessionConfiguration.ephemeral
+        offlineConfiguration.protocolClasses = [SavedTaskOfflineRefresh.self]
+        let offlineSession = URLSession(configuration: offlineConfiguration)
+        let offlineAPI = TrackerAPIClient(session: offlineSession, settings: settings, usesTestData: false,
+            tokenOverride: "fake-token", baseURLOverride: "https://task-regression.invalid")
+        let offlineCache = SharedCache(directory: directory.appendingPathComponent("offline-cache"))
+        try offlineCache.saveSnapshot(today)
+        let futureItem = ScheduleItem(id: "schedule:999", rowNumber: 999, date: tomorrow,
+            task: "Saved before refresh failed", category: "Work", status: .open)
+        SavedTaskOfflineRefresh.savedTask = futureItem; SavedTaskOfflineRefresh.snapshotDates = []
+        let offline = SyncController(cache: offlineCache, apiClient: offlineAPI, settings: settings, updateSleepReminder: { _ in })
+        let savedBeforeOffline = await offline.createTask(CreateTaskRequest(date: tomorrow, task: futureItem.task, category: "Work"))
+        check(savedBeforeOffline && offline.snapshot.date == date && Set(offline.snapshot.todayOpenTasks.map(\.id)) == existingIDs,
+            "A failed refresh after a successful write keeps today's tasks visible")
+        check(SavedTaskOfflineRefresh.snapshotDates == [date], "The post-save refresh requests today even when offline")
+        let offlineSnapshot = offlineCache.loadSnapshot()!
+        check(offlineSnapshot.date == date && offlineSnapshot.schedule == today.schedule,
+            "A future write cannot leak tomorrow's schedule into today's offline cache")
+        check(offlineSnapshot.openTasks.contains { $0.rowNumber == 999 } && offline.syncState.pendingOperations.isEmpty,
+            "The successful future write stays cached and is not queued for duplicate creation")
+    }
+
+    @MainActor
+    static func testHealthSleepController(session: URLSession, directory: URL, date: String) async throws {
+        let defaults = UserDefaults(suiteName: "tracker-health-controller-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { "fake-token" })
+        let api = TrackerAPIClient(session: session, settings: settings,
+            testStore: LocalTestStore(directory: directory.appendingPathComponent("store")), usesTestData: true)
+        let cache = SharedCache(directory: directory.appendingPathComponent("cache"))
+        let controller = SyncController(cache: cache, apiClient: api, settings: settings)
+        let day = Date.trackerDateFormatter.date(from: date)!
+        let sleep = HealthSleepEntry(date: date,
+            intervals: [HealthSleepInterval(id: "test-night", start: day.addingTimeInterval(-3600), end: day.addingTimeInterval(7 * 3600))],
+            source: "healthkit", syncedAt: day.addingTimeInterval(8 * 3600))
+        try await controller.syncHealthSleepToBackend(sleep)
+        let beforeOptIn = try await api.fetchSnapshot(date: date)
+        check(beforeOptIn.healthSleep == nil, "Health data is not uploaded before opt-in")
+        settings.syncHealthSleepEnabled = true
+        try await controller.syncHealthSleepToBackend(sleep)
+        controller.snapshot = try await api.fetchSnapshot(date: date)
+        await controller.refreshHealthSleep(for: date)
+        check(controller.healthSleep?.hasSameSleepData(as: sleep) == true, "Mac controller exposes synced sleep to Insights and Timeline")
+        check(cache.loadHealthSleep()?.hasSameSleepData(as: sleep) == true, "Shared sleep persists in the Mac widget cache")
+        let previous = Calendar.current.date(byAdding: .day, value: -1, to: day)!
+        var historical = sleep
+        historical.date = Date.trackerDateFormatter.string(from: previous)
+        historical.intervals = [HealthSleepInterval(id: "old", start: previous, end: previous.addingTimeInterval(3600))]
+        try await controller.syncRecentSleep(before: day) { $0 == previous ? historical : nil }
+        historical.syncedAt = Date().addingTimeInterval(86400)
+        try await controller.syncRecentSleep(before: day) { $0 == previous ? historical : nil }
+        let saved = try await api.fetchHealthSleep(date: historical.date)
+        check(saved?.syncedAt == sleep.syncedAt && saved?.intervals == historical.intervals, "Unchanged history is not uploaded twice")
+        check(controller.snapshot.date == date && cache.loadHealthSleep()?.date == date, "Backfill preserves the live day")
+        controller.snapshot.healthSleep = nil
+        controller.snapshot.healthSleepError = "Temporarily unavailable"
+        await controller.refreshHealthSleep(for: date)
+        check(controller.healthSleep != nil && controller.healthSleepSyncError != nil, "A sleep service outage keeps cached sleep and reports the failure")
+        controller.snapshot.healthSleepError = nil
+        await controller.refreshHealthSleep(for: date)
+        check(controller.healthSleep == nil && cache.loadHealthSleep() == nil, "Missing sleep cannot leave a previous night's cache visible")
+        controller.snapshot.healthSleep = sleep
+        controller.snapshot = try await api.fetchSnapshot(date: "2000-01-01")
+        await controller.refreshHealthSleep(for: "2000-01-01")
+        check(controller.healthSleep == nil, "Sleep from another day is not displayed")
+    }
+
+    static func testSleepCalculations() {
+        let day = Date.trackerDateFormatter.date(from: "2026-10-12")!
+        func clock(_ minute: Int) -> Date { day.addingTimeInterval(Double(minute * 60)) }
+        let overnight = SleepRequest.night(endingOn: day, bedtime: clock(1380), alarm: clock(420), wake: clock(435))
+        check(overnight?.sleepHours == 8.25 && overnight?.oversleptHours == 0.25 && overnight?.plannedWake == "07:00",
+              "An overnight record derives duration, planned wake and delay")
+        let early = SleepRequest.night(endingOn: day, bedtime: clock(15), alarm: clock(480), wake: clock(420))
+        check(early?.oversleptHours == 0 && early?.sleepHours == 6.75, "An early rise has no oversleep")
+        check(SleepRequest.night(endingOn: day, bedtime: day, alarm: day, wake: day) == nil, "Reject zero duration")
+        let phases = [HealthSleepPhaseInterval(id: "old nap", phase: .deep, start: clock(-600), end: clock(-540)),
+                      HealthSleepPhaseInterval(id: "night", phase: .core, start: clock(-60), end: clock(420)),
+                      HealthSleepPhaseInterval(id: "nap", phase: .deep, start: clock(720), end: clock(750))]
+        let kept = HealthSleepEntry.phasesForDay(phases, startingAt: day)
+        check(kept.map(\.id) == ["night", "nap"], "Yesterday's nap does not become an overnight record")
+        let health = HealthSleepEntry(date: "2026-10-12", intervals: kept.map { HealthSleepInterval(id: $0.id,
+            start: $0.start, end: $0.end) }, source: "healthkit", syncedAt: day)
+        let manual = SleepEntry(date: health.date, sleepHours: 9, alarmTime: "08:00", oversleptHours: 0,
+            sleepStart: "23:00", plannedWake: "08:00", actualWake: "08:00")
+        let coverage = CoverageGapAnalyzer(date: health.date, schedule: [], freeTime: [], healthSleep: health,
+            manualSleep: manual, now: clock(1500))
+        check(coverage.loggedMinutes == 450 && health.totalMinutes == 510, "Clip to the selected day and prefer Health over manual")
+        check(TimelineChartEntry.healthSleep(health).map(\.durationMinutes) == [420, 30], "Separate sessions preserve awake time")
+    }
+
+    @MainActor
+    static func testInsightsHistory() async {
+        let history = InsightsHistory()
+        let date = "2026-10-12"
+        let now = Date.trackerDateFormatter.date(from: date)!
+        var calls = 0
+        func fetch(_ key: String) async throws -> TrackerSnapshot {
+            calls += 1
+            return TrackerSnapshot(serverTime: now, date: key, schedule: [], openTasks: [], caffeine: [], food: [])
+        }
+        await history.load(endingOn: date, now: now, fetch: fetch)
+        await history.load(endingOn: date, now: now, fetch: fetch)
+        check(calls == 6 && history.days[date] == nil, "Reopening Insights uses cached history and live Today")
+        await history.load(endingOn: date, force: true, now: now) { key in
+            if key == "2026-10-11" { throw APIError.invalidResponse }
+            return try await fetch(key)
+        }
+        check(history.days.count == 6 && history.failed.count == 1, "History refresh failures preserve old data")
+        await history.load(endingOn: date, now: now, fetch: fetch)
+        check(calls == 12 && history.failed.isEmpty, "Retry only the missing day")
+        await history.load(endingOn: date, now: now.addingTimeInterval(1801), fetch: fetch)
+        check(calls == 18, "Expired history is revalidated")
+        await history.load(endingOn: "2026-10-13", now: now.addingTimeInterval(1802), fetch: fetch)
+        check(calls == 19 && history.days.count == 6 && history.days[date] != nil, "Day rollover evicts old days")
+        history.reset()
+        check(history.days.isEmpty, "Connection changes clear history")
+    }
+
+    static func testLiveCategoryMix() {
+        let day = "2026-10-30"
+        let now = Date.trackerDateFormatter.date(from: day)!.addingTimeInterval(12 * 3600 + 32 * 60)
+        func row(_ n: Int, _ category: String, _ start: String, _ stop: String? = nil) -> ScheduleItem {
+            ScheduleItem(id: "mix-\(n)", rowNumber: n, date: day, task: "Example \(n)", category: category,
+                start: start, stop: stop, status: stop == nil ? .inProgress : .done, taskId: "logical-mix-\(n)")
+        }
+        var active = row(5, "", "12:30")
+        var snapshot = TrackerSnapshot(serverTime: now, date: day,
+            schedule: [row(2, "Work", "08:00", "09:00"), row(3, "Study", "09:00", "10:00"), row(4, "Health", "10:00", "11:00"), active],
+            openTasks: [active], caffeine: [], caffeineOptions: [], food: [], sleep: nil, freeTime: [])
+        let data = WidgetDashboardData(snapshot: snapshot, now: now)
+        check(data.liveProductiveCategory == "Other" && data.categoryMixRows(limit: 3).first?.name == "Other",
+            "Category Mix keeps the running category visible even below the top three; blank categories become Other")
+        check(data.categories.first { $0.name == "Other" }?.minutes == 2 && data.productiveMinutes == 182,
+            "Category Mix includes current unfinished work in category and total tracked minutes")
+        let later = WidgetDashboardData(snapshot: snapshot, now: now.addingTimeInterval(60))
+        check(later.categories.first { $0.name == "Other" }?.minutes == 3 && later.productiveMinutes == 183,
+            "A minute entry advances the running category and productive total together")
+        let counter = data.liveCounterRange(minutes: 2)!
+        check(counter.lowerBound == now.addingTimeInterval(-120) && counter.upperBound == Calendar.current.startOfDay(for: now).addingTimeInterval(86400),
+            "System timer starts at accumulated category time and stops at midnight")
+        check(WidgetDashboardData.entryDates(snapshot: snapshot, now: now, horizonMinutes: 120).count == 121,
+            "Category Mix has two hours of minute projections when backend refresh is delayed")
+        let justStarted = WidgetDashboardData(snapshot: snapshot, now: now.addingTimeInterval(-120))
+        check(justStarted.categoryMixRows(limit: 3).first?.minutes == 0,
+            "The running category is visible immediately, before its first complete minute")
+        let second = row(6, "Creative", "12:31")
+        snapshot.schedule.append(second); snapshot.openTasks.append(second)
+        let overlap = WidgetDashboardData(snapshot: snapshot, now: now)
+        check(overlap.liveProductiveCategory == "Creative" && overlap.categories.reduce(0, { $0 + $1.minutes }) == overlap.productiveMinutes,
+            "Only the category owning the current overlapping minute ticks; total time is not inflated")
+        active.stop = "12:32"
+        snapshot.schedule = Array(snapshot.schedule.prefix(3)) + [active]; snapshot.openTasks = [active]
+        let paused = WidgetDashboardData(snapshot: snapshot, now: now.addingTimeInterval(1200))
+        check(paused.liveProductiveCategory == nil && paused.liveCounterRange(minutes: 2) == nil && paused.productiveMinutes == 182,
+            "Paused Category Mix counters freeze instead of accruing unfinished time")
+        var historical = active; historical.date = "2026-10-29"; historical.stop = nil
+        snapshot.openTasks.append(historical)
+        let compact = WidgetDashboardData.timelineSnapshot(snapshot)
+        check(compact.openTasks.count == 1 && snapshot.openTasks.count == 2 && compact.schedule == snapshot.schedule,
+            "Compact widget entries keep this day's rows without modifying the full shared cache")
+    }
+
+    static func testWidgetDashboardSelection() {
+        let day = "2026-10-29"
+        let now = Date.trackerDateFormatter.date(from: day)!.addingTimeInterval(11 * 3600)
+        func task(_ row: Int, _ title: String, _ estimate: Int, _ priority: Int, _ status: TaskStatus = .open,
+                  _ start: String? = nil, _ stop: String? = nil, id: String? = nil) -> ScheduleItem {
+            ScheduleItem(id: "dashboard-\(row)", rowNumber: row, date: day, task: title, category: row.isMultiple(of: 2) ? "Work" : "Personal",
+                priority: priority, estimateMinutes: estimate, adjustedPriority: priority,
+                start: start, stop: stop, status: status, taskId: id ?? "logical-\(row)")
+        }
+        let done = task(2, "Done", 30, 1, .done, "09:00", "09:30")
+        let running = task(3, "Current", 90, 3, .inProgress, "10:00")
+        let paused = task(4, "Paused", 30, 2, .inProgress, "10:10", "10:20")
+        let quick = task(5, "Small", 5, 2, id: "quick")
+        var delayed = task(6, "Later", 10, 9); delayed.delay = ISO8601DateFormatter.tracker.string(from: now.addingTimeInterval(3600))
+        let deep = task(7, "Long", 45, 4)
+        var future = task(8, "Tomorrow", 20, 10); future.date = "2026-10-30"
+        var old = task(9, "Stale running row", 40, 10, .inProgress, "00:00"); old.date = "2026-10-28"
+        let duplicate = task(10, "Small", 5, 2, id: "quick")
+        var snapshot = TrackerSnapshot(serverTime: now, date: day, schedule: [done, running, paused, quick, delayed, deep, future, old, duplicate],
+            openTasks: [running, paused, quick, delayed, deep, future, old, duplicate], caffeine: [], caffeineOptions: [], food: [], sleep: nil, freeTime: [])
+        let data = WidgetDashboardData(snapshot: snapshot, now: now)
+        check(data.open.count == 5 && data.running.map(\.task) == ["Current"], "Widget dashboard deduplicates today's work and excludes stale/future running tasks")
+        check(data.ready.first?.task == "Long" && !data.ready.contains { ["Current", "Later", "Tomorrow", "Stale running row"].contains($0.task) }, "Next-task choices respect priority, snoozes, running state and scheduled date")
+        check(data.quickWins.map(\.task) == ["Small"] && data.deepWork.map(\.task) == ["Long"], "Quick/deep choices use remaining time and never treat unknown estimates as quick wins")
+        check(data.remainingMinutes == 110 && data.paused.count == 1, "Workload includes delayed tasks and freezes paused progress")
+        check(data.productiveMinutes == 90 && data.categories.reduce(0, { $0 + $1.minutes }) == 90, "Category stats assign overlapping work once and agree with productive time")
+        check(data.finishedCount == 1 && data.totalCount == 6, "Dashboard completion uses logical task statuses")
+        check(data.sleepMinutes == nil, "Missing sleep is unavailable rather than zero")
+        check(WidgetDashboardData.entryDates(snapshot: snapshot, now: now).count == 31, "Running widgets get local minute projections without extra network fetches")
+        let late = Calendar.current.date(bySettingHour: 23, minute: 55, second: 30, of: now)!
+        let dates = WidgetDashboardData.entryDates(snapshot: snapshot, now: late)
+        check(dates.count == 5 && dates.allSatisfy { Date.trackerDateFormatter.string(from: $0) == day }, "Projected entries stop before midnight")
+        check(WidgetDashboardData(snapshot: snapshot, now: now.addingTimeInterval(86400)).running.isEmpty, "Yesterday's cached task cannot appear as a current running session")
+        snapshot.schedule = [done]; snapshot.openTasks = []
+        check(WidgetDashboardData.entryDates(snapshot: snapshot, now: now) == [now], "Idle widgets do not generate unnecessary minute entries")
+        snapshot.sleep = SleepEntry(date: day, sleepHours: 7.5, alarmTime: nil, oversleptHours: nil, sleepStart: "23:30", plannedWake: nil, actualWake: "07:00")
+        check(WidgetDashboardData(snapshot: snapshot, now: now).sleepMinutes == 450, "Sleep widget supports the manual sleep log")
+        let sleep = HealthSleepEntry(date: day, intervals: [HealthSleepInterval(id: "sample", start: now.addingTimeInterval(-8 * 3600), end: now)], source: "healthkit", syncedAt: now)
+        check(WidgetDashboardData(snapshot: snapshot, now: now, healthSleep: sleep).sleepMinutes == 480, "Sleep widget prefers current synced Health sleep")
+    }
+
+    static func testStatusWidgetCompletion() {
+        let day = "2026-10-29"
+        func row(_ number: Int, status: TaskStatus, taskId: String? = nil, stop: String? = nil) -> ScheduleItem {
+            ScheduleItem(id: "schedule:\(number)", rowNumber: number, date: day, task: "Task \(number)", category: "Personal",
+                actualMinutes: stop == nil ? nil : 10, start: "09:00", stop: stop, status: status, taskId: taskId)
+        }
+        var snapshot = TrackerSnapshot(serverTime: Date(), date: day, schedule: [], openTasks: [],
+            caffeine: [], caffeineOptions: [], food: [], sleep: nil, freeTime: [])
+        snapshot.schedule = [row(2, status: .done), row(3, status: .open), row(4, status: .inProgress, stop: "09:10")]
+        var result = WidgetTaskCompletion(snapshot: snapshot)
+        check(result.finished == 1 && result.total == 3 && result.percent == 33, "Paused tasks remain unfinished in status-widget progress")
+        snapshot.schedule += [row(5, status: .logged, taskId: "resumed", stop: "09:10"), row(6, status: .inProgress, taskId: "resumed")]
+        result = WidgetTaskCompletion(snapshot: snapshot)
+        check(result.finished == 1 && result.total == 4, "Resumed intervals count once and use their latest task status")
+        snapshot.schedule.append(row(7, status: .done, taskId: "resumed", stop: "09:20"))
+        snapshot.schedule.append(row(8, status: .cancelled))
+        result = WidgetTaskCompletion(snapshot: snapshot)
+        check(result.finished == 2 && result.total == 4 && result.percent == 50, "A finished resumed task counts once; cancelled work is excluded")
+        var otherDay = row(9, status: .done)
+        otherDay.date = "2026-10-28"
+        snapshot.schedule.append(otherDay)
+        check(WidgetTaskCompletion(snapshot: snapshot).total == 4, "Status progress stays on the displayed day")
+        snapshot.schedule = []
+        result = WidgetTaskCompletion(snapshot: snapshot)
+        check(result.total == 0 && result.fraction == 0 && result.percent == 0, "Empty status progress remains finite")
+        let now = Date.trackerDateFormatter.date(from: day)!.addingTimeInterval(9 * 3600 + 15 * 60)
+        var unstarted = row(10, status: .open); unstarted.estimateMinutes = 30
+        var running = row(11, status: .inProgress); running.estimateMinutes = 20
+        var paused = row(12, status: .inProgress, stop: "09:10"); paused.estimateMinutes = 30
+        var overrun = row(13, status: .inProgress); overrun.estimateMinutes = 5
+        var finished = row(14, status: .done); finished.estimateMinutes = 60
+        var future = row(15, status: .open); future.date = "2026-10-30"; future.estimateMinutes = 100
+        snapshot.schedule = [unstarted, running, paused, overrun, finished, future]
+        result = WidgetTaskCompletion(snapshot: snapshot, now: now)
+        check(result.remainingMinutes == 55, "Widget time left subtracts running/paused progress and excludes finished/future work; overruns never make it negative")
+        let later = WidgetTaskCompletion(snapshot: snapshot, now: now.addingTimeInterval(60))
+        check(later.remainingMinutes == 54, "Widget time left decreases as the entry clock advances")
+        var duplicate = running
+        duplicate = ScheduleItem(id: "duplicate", rowNumber: 16, date: day, task: running.task, category: running.category,
+            estimateMinutes: 20, start: running.start, status: .inProgress, taskId: "one-logical-task")
+        running.taskId = "one-logical-task"
+        snapshot.schedule = [running, duplicate]
+        check(WidgetTaskCompletion(snapshot: snapshot, now: now).remainingMinutes == 5, "Repeated task intervals do not duplicate remaining estimates")
     }
 
     static func testProjects(api: TrackerAPIClient, today: String) async throws {
@@ -205,5 +1150,24 @@ struct LocalTestStoreTests {
         catalog.memberships[standaloneIndex].checklist = [ProjectChecklistItem(title: "Small step")]
         catalog = try await api.saveProjects(catalog)
         check(catalog.membership(for: standalone)?.checklist?.first?.title == "Small step", "Standalone task checklists persist without requiring projects")
+
+        let reading = TrackerProject(name: "Reading", category: "Personal",
+            completionTask: ProjectCompletionTask(title: "look for new book", estimateMinutes: 20, priority: 2))
+        catalog.projects.append(reading)
+        catalog = try await api.saveProjects(catalog)
+        let followUp = catalog.activeTasks(projectId: reading.id, on: today)
+        check(followUp.count == 1 && followUp[0].task == "look for new book", "Empty persistent project seeds its linked follow-up")
+        check(followUp[0].estimateMinutes == 20 && followUp[0].priority == 2, "Reading follow-up keeps its requested duration and priority")
+        for _ in 0..<4 { catalog = try await api.fetchProjects() }
+        check(catalog.activeTasks(projectId: reading.id, on: today).count == 1, "Refreshes never duplicate a persistent follow-up")
+        _ = try await api.completeTask(rowNumber: followUp[0].rowNumber, source: "test")
+        _ = try await api.completeTask(rowNumber: followUp[0].rowNumber, source: "test")
+        catalog = try await api.fetchProjects()
+        let next = catalog.activeTasks(projectId: reading.id, on: today)
+        check(next.count == 1 && next[0].taskId != followUp[0].taskId, "Finishing the last reading task spawns one new logical task")
+        check(catalog.projects.first { $0.id == reading.id }?.closed == false, "Persistent project remains open")
+        check(catalog.schedule.contains { $0.taskId == followUp[0].taskId && $0.status == .done }, "Follow-up preserves completed reading history")
+        let roundTrip = try TrackerJSON.decoder.decode(ProjectCatalog.self, from: TrackerJSON.encoder.encode(catalog))
+        check(roundTrip.projects.first { $0.id == reading.id }?.completionTask == reading.completionTask, "Project automation survives metadata round trips")
     }
 }

@@ -243,7 +243,7 @@ actor TaskLiveActivityCoordinator {
                 task: $0.task,
                 category: $0.category,
                 startedAt: $0.dateTime(from: $0.start) ?? Date(),
-                estimateMinutes: $0.estimateMinutes,
+                estimateMinutes: $0.sessionEstimateMinutes,
                 pausedAt: $0.dateTime(from: $0.stop)
             )
         }
@@ -352,7 +352,7 @@ actor TaskLiveActivityCoordinator {
                     rowId: $0.id,
                     task: $0.task,
                     category: $0.category,
-                    estimateMinutes: $0.estimateMinutes
+                    estimateMinutes: $0.sessionEstimateMinutes
                 )
             }
     }

@@ -16,12 +16,14 @@ struct LiveActivityDeviceRequest: Codable {
     let environment: String
 }
 
+#if os(iOS)
 struct MorningLiveActivityRequest: Codable {
     let date: String
     let greeting: String
     let staleAt: Date
     let suggestions: [TaskLiveActivityAttributes.Suggestion]
 }
+#endif
 
 struct NudgeCommandRequest: Codable {
     let command: String

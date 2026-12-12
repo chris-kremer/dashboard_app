@@ -19,6 +19,7 @@ final class LocalTestStore {
         var food: [FoodEntry] = []
         var caffeine: [CaffeineEntry] = []
         var sleep: [SleepEntry] = []
+        var healthSleep: [HealthSleepEntry]? = nil
         var nextRow = 2
         var projects: ProjectCatalog? = nil
     }
@@ -48,6 +49,26 @@ final class LocalTestStore {
         return try result.get()
     }
 
+    private static func reconcileProjectCompletion(database: inout Database) {
+        guard var catalog = database.projects else { return }
+        let today = Date.trackerDateFormatter.string(from: Date())
+        for project in catalog.projects where !project.closed {
+            guard let followUp = project.completionTask else { continue }
+            catalog.schedule = database.tasks
+            let empty = !catalog.memberships.contains { $0.projectId == project.id }
+            guard empty || catalog.isComplete(project.id, on: today) else { continue }
+            let request = CreateTaskRequest(date: today, task: followUp.title, category: project.category,
+                priority: followUp.priority, estimateMinutes: followUp.estimateMinutes, taskId: UUID().uuidString)
+            let task = makeTask(request, row: database.nextRow)
+            database.nextRow += 1
+            database.tasks.append(task)
+            catalog.memberships.append(ProjectMembership(taskId: task.taskId!, projectId: project.id))
+            catalog.revision += 1
+        }
+        catalog.schedule = []
+        database.projects = catalog
+    }
+
     private static func handle(_ request: URLRequest, database: inout Database) throws -> Data {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
@@ -63,7 +84,11 @@ final class LocalTestStore {
                     throw APIError.httpStatus(409, "Projects changed. Refresh and try again.")
                 }
                 if method == "PUT", path == "/projects" {
-                    catalog = try decode(ProjectCatalog.self)
+                    var updated = try decode(ProjectCatalog.self)
+                    for index in updated.projects.indices where updated.projects[index].completionTask == nil {
+                        updated.projects[index].completionTask = catalog.projects.first { $0.id == updated.projects[index].id }?.completionTask
+                    }
+                    catalog = updated
                 } else if method == "POST", path == "/projects/link" {
                     let link = try decode(ProjectLinkRequest.self)
                     guard link.projectId == nil || catalog.projects.contains(where: { $0.id == link.projectId && !$0.closed }),
@@ -104,11 +129,15 @@ final class LocalTestStore {
                 catalog.schedule = []
                 database.projects = catalog
             }
+            database.projects = catalog
+            reconcileProjectCompletion(database: &database)
+            catalog = database.projects ?? catalog
             catalog.schedule = database.tasks
             return try TrackerJSON.encoder.encode(catalog)
         }
 
         if method == "GET", path == "/snapshot" {
+            reconcileProjectCompletion(database: &database)
             let date = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "date" }?.value
                 ?? Date.trackerDateFormatter.string(from: Date())
@@ -123,13 +152,15 @@ final class LocalTestStore {
                 food: database.food.filter { $0.date == date },
                 taskSuggestions: taskSuggestions(database.tasks),
                 foodSuggestions: foodSuggestions(database.food),
-                sleep: database.sleep.first { $0.date == date }, freeTime: []
+                sleep: database.sleep.first { $0.date == date },
+                healthSleep: database.healthSleep?.first { $0.date == date }, freeTime: []
             ))
         }
         if method == "POST", path == "/tasks" {
             let task = makeTask(try decode(CreateTaskRequest.self), row: database.nextRow)
             database.nextRow += 1
             database.tasks.append(task)
+            reconcileProjectCompletion(database: &database)
             return try TrackerJSON.encoder.encode(task)
         }
         let components = path.split(separator: "/")
@@ -162,6 +193,7 @@ final class LocalTestStore {
                 task.actualMinutes = nil
             }
             database.tasks[index] = task
+            reconcileProjectCompletion(database: &database)
             return try TrackerJSON.encoder.encode(task)
         }
         if method == "POST", path == "/food" {
@@ -186,6 +218,22 @@ final class LocalTestStore {
             database.sleep.removeAll { $0.date == value.date }
             database.sleep.append(entry)
             return try TrackerJSON.encoder.encode(entry)
+        }
+        if method == "GET", path == "/health/sleep" {
+            let date = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "date" }?.value
+            return try TrackerJSON.encoder.encode(["sleep": database.healthSleep?.first { $0.date == date }])
+        }
+        if method == "PUT", path == "/health/sleep" {
+            let value = try decode(HealthSleepEntry.self)
+            var entries = database.healthSleep ?? []
+            if let current = entries.first(where: { $0.date == value.date }), current.syncedAt > value.syncedAt {
+                return try TrackerJSON.encoder.encode(current)
+            }
+            entries.removeAll { $0.date == value.date }
+            entries.append(value)
+            database.healthSleep = entries
+            return try TrackerJSON.encoder.encode(value)
         }
         if method == "GET", path == "/media/sessions" {
             return try TrackerJSON.encoder.encode(MediaSessionsResponse(sessions: []))

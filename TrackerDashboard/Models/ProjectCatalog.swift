@@ -1,11 +1,19 @@
 import Foundation
 
+struct ProjectCompletionTask: Codable, Equatable {
+    var title: String
+    var estimateMinutes: Int
+    var priority: Int
+}
+
 struct TrackerProject: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var name: String
     var category: String
     var deadline: String? = nil
     var closed = false
+    var completionTask: ProjectCompletionTask? = nil
+    var readingPolicy: Bool? = nil
 }
 
 struct ProjectGroup: Codable, Identifiable, Equatable {
@@ -132,7 +140,7 @@ struct ProjectWorkloadSummary {
     let today: String
 
     var total: String {
-        let minutes = tasks.reduce(0) { $0 + ($1.estimateMinutes ?? 0) }
+        let minutes = tasks.reduce(0) { $0 + $1.remainingEstimateMinutes(at: Date()) }
         return "\(tasks.count) open · ~\(TrackerTime.label(minutes)) \(upcoming.isEmpty ? "remaining" : "total remaining")"
     }
 
@@ -141,7 +149,7 @@ struct ProjectWorkloadSummary {
     var upcomingDetail: String? {
         guard !upcoming.isEmpty else { return nil }
         let count = upcoming.count
-        let estimates = upcoming.compactMap(\.estimateMinutes)
+        let estimates = upcoming.compactMap(\.sessionEstimateMinutes)
         let tasksLabel = "\(count) upcoming task\(count == 1 ? "" : "s")"
         guard !estimates.isEmpty else { return "Includes \(tasksLabel) · not yet estimated" }
         let time = TrackerTime.label(estimates.reduce(0, +))

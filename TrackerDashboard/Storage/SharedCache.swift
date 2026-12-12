@@ -5,13 +5,21 @@ final class SharedCache {
     static let shared = SharedCache()
 
     private let fileManager: FileManager
+    private let directory: URL?
 
-    init(fileManager: FileManager = .default) {
+    init(fileManager: FileManager = .default, directory: URL? = nil) {
         self.fileManager = fileManager
+        self.directory = directory
     }
 
     func loadSnapshot() -> TrackerSnapshot? {
         load(TrackerSnapshot.self, from: "snapshot.json")
+    }
+
+    func snapshotModificationDate() -> Date? {
+        guard let url = fileURL("snapshot.json"),
+              let attributes = try? fileManager.attributesOfItem(atPath: url.path) else { return nil }
+        return attributes[.modificationDate] as? Date
     }
 
     func saveSnapshot(_ snapshot: TrackerSnapshot) throws {
@@ -38,6 +46,12 @@ final class SharedCache {
         try save(sleep, to: "health-sleep.json")
     }
 
+    func clearHealthSleep() throws {
+        if let url = fileURL("health-sleep.json"), fileManager.fileExists(atPath: url.path) {
+            try fileManager.removeItem(at: url)
+        }
+    }
+
     func saveMediaSnapshot(_ snapshot: MediaSnapshot) throws {
         try save(snapshot, to: "media-snapshot.json")
     }
@@ -45,7 +59,7 @@ final class SharedCache {
     func upsertTask(_ task: ScheduleItem) throws {
         var snapshot = loadSnapshot() ?? .empty
         snapshot.schedule.removeAll { $0.rowNumber == task.rowNumber }
-        snapshot.schedule.append(task)
+        if task.date == snapshot.date { snapshot.schedule.append(task) }
         snapshot.openTasks.removeAll { $0.rowNumber == task.rowNumber }
         if task.isOpenDisplayTask {
             snapshot.openTasks.append(task)
@@ -79,18 +93,16 @@ final class SharedCache {
         }
         let directoryURL = url.deletingLastPathComponent()
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        let temporaryURL = directoryURL.appendingPathComponent(".\(fileName).tmp-\(UUID().uuidString)")
         let data = try TrackerJSON.encoder.encode(value)
-        try data.write(to: temporaryURL, options: [.atomic])
-        if fileManager.fileExists(atPath: url.path) {
-            try fileManager.removeItem(at: url)
-        }
-        try fileManager.moveItem(at: temporaryURL, to: url)
+        // Replace in one atomic operation. Deleting the old file first exposes
+        // a missing-snapshot window to widgets refreshing at the same time.
+        try data.write(to: url, options: [.atomic])
     }
 
     private func fileURL(_ fileName: String) -> URL? {
+        if let directory { return directory.appendingPathComponent(fileName) }
         // Keep test caches and pending writes separate from connected accounts.
-        let fileName = AppSettings.shared.usesLocalTestData ? "test-\(fileName)" : fileName
+        let fileName = AppSettings.shared.sharedCacheUsesLocalTestData ? "test-\(fileName)" : fileName
         if let appGroupURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier) {
             return appGroupURL.appendingPathComponent(fileName)
         }

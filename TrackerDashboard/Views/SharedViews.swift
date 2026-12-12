@@ -15,11 +15,11 @@ enum TrackerStyle {
     static let background = adaptive(0xF6F5F1, 0x151815)
     static let surface = adaptive(0xFFFFFF, 0x222722)
     static let ink = adaptive(0x25322E, 0xEDF1E9)
-    static let accent = adaptive(0x426753, 0xB4CEB2)
-    static let soft = adaptive(0xE7EEE3, 0x293B30)
-    static let freeTime = adaptive(0xBF776D, 0xDC9C91)
-    static let sleep = adaptive(0xA39CBE, 0xB8AFD0)
-    static let life = adaptive(0x829EAF, 0x93AFC0)
+    static let accent = adaptive(0x08764F, 0x65E1AF)
+    static let soft = adaptive(0xE0F2E9, 0x193B31)
+    static let freeTime = adaptive(0xE4633D, 0xFF9276)
+    static let sleep = adaptive(0x7955E7, 0xB89BFF)
+    static let life = adaptive(0x3086CB, 0x65BCFF)
 
     private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
         func components(_ hex: UInt32) -> (CGFloat, CGFloat, CGFloat) {
@@ -91,7 +91,7 @@ struct DashboardCard<Content: View>: View {
     }
 
     var body: some View {
-        content
+        VStack(alignment: .leading, spacing: 12) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -141,5 +141,54 @@ extension View {
 #else
         self
 #endif
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func trackerContentWidth(_ width: CGFloat = 1000) -> some View {
+#if os(macOS)
+        self.frame(maxWidth: width).frame(maxWidth: .infinity, alignment: .top)
+#else
+        self
+#endif
+    }
+
+    @ViewBuilder
+    func trackerFormStyle() -> some View {
+#if os(macOS)
+        self.formStyle(.grouped)
+#else
+        self
+#endif
+    }
+
+    @ViewBuilder
+    func trackerSheetSize() -> some View {
+#if os(macOS)
+        self.frame(minWidth: 520, idealWidth: 560, minHeight: 440, idealHeight: 620)
+#else
+        self
+#endif
+    }
+
+}
+
+struct ProgressRing: View {
+    let value: Double
+    let color: Color
+    let icon: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(color.opacity(0.13), lineWidth: 6)
+            Circle().trim(from: 0, to: min(max(value, 0), 1))
+                .stroke(color.gradient, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .spring(duration: 0.45), value: value)
+            Image(systemName: icon).font(.title2.bold()).foregroundStyle(color)
+        }
+        .padding(3).accessibilityHidden(true)
     }
 }

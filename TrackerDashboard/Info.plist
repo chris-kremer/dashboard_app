@@ -60,5 +60,16 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.chriskremer.TrackerDashboard.timeline</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>trackerdashboard</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

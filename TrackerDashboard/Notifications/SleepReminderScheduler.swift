@@ -5,14 +5,16 @@ enum SleepReminderScheduler {
     private static let identifier = "sleep-log-reminder-10"
 
     static func requestAuthorization() {
+        guard !AppSettings.shared.usesLocalTestData else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
     static func update(for snapshot: TrackerSnapshot) {
+        guard !AppSettings.shared.usesLocalTestData else { return }
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
 
-        guard snapshot.sleep == nil,
+        guard snapshot.sleep == nil, snapshot.healthSleep?.date != snapshot.date,
               snapshot.date == Date.trackerDateFormatter.string(from: Date()),
               nextTenOClock() != nil
         else {

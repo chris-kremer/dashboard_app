@@ -1,9 +1,114 @@
 import Foundation
 import WidgetKit
+import OSLog
 
 struct TrackerWidgetEntry: TimelineEntry {
     let date: Date
     let snapshot: TrackerSnapshot
+}
+
+struct WidgetTaskCompletion {
+    let finished: Int
+    let total: Int
+    let remainingMinutes: Int
+    var fraction: Double { total == 0 ? 0 : Double(finished) / Double(total) }
+    var percent: Int { Int((fraction * 100).rounded()) }
+
+    init(snapshot: TrackerSnapshot, now: Date = Date()) {
+        let rows = snapshot.schedule.filter {
+            $0.date == snapshot.date && !$0.task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let tasks = ProjectCatalog(schedule: rows).representatives(on: snapshot.date).filter { $0.status != .cancelled }
+        total = tasks.count
+        // A paused interval has a stop time but its to-do is still unfinished.
+        finished = tasks.filter { $0.status == .done || $0.status == .logged }.count
+        remainingMinutes = tasks.filter(\.isOpenDisplayTask).reduce(0) { $0 + $1.remainingEstimateMinutes(at: now) }
+    }
+}
+
+actor WidgetSnapshotLoader {
+    static let shared = WidgetSnapshotLoader()
+    private let cache: SharedCache
+    private let apiClient: TrackerAPIClient
+    private let minimumFetchInterval: TimeInterval
+    private let settings: AppSettings
+    private var inFlight: Task<TrackerSnapshot?, Never>?
+
+    init(cache: SharedCache = .shared, apiClient: TrackerAPIClient? = nil,
+         minimumFetchInterval: TimeInterval = 10, settings: AppSettings = .shared) {
+        self.cache = cache
+        self.minimumFetchInterval = minimumFetchInterval
+        self.settings = settings
+        if let apiClient {
+            self.apiClient = apiClient
+        } else {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 15
+            configuration.timeoutIntervalForResource = 20
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            self.apiClient = TrackerAPIClient(session: URLSession(configuration: configuration), settings: settings, allowsKeychainInteraction: false)
+        }
+    }
+
+    func loadSnapshot(now: Date = Date()) async -> TrackerSnapshot {
+        await loadAvailableSnapshot(now: now) ?? .empty
+    }
+
+    /// Missing data is distinct from a successfully loaded, genuinely empty day.
+    func loadAvailableSnapshot(now: Date = Date()) async -> TrackerSnapshot? {
+        settings.reloadSharedWidgetConfiguration()
+        if let inFlight { return await inFlight.value }
+        let before = cache.loadSnapshot()
+        if Self.hasPendingTaskWrites(cache) { return before }
+        // Coalesce widgets and avoid reading over an optimistic local action.
+        if let before, before.date == Date.trackerDateFormatter.string(from: now),
+           let modified = cache.snapshotModificationDate() {
+            let age = now.timeIntervalSince(modified)
+            if age >= 0 && age < minimumFetchInterval { return before }
+        }
+        let cache = self.cache, api = apiClient
+        let operation = Task<TrackerSnapshot?, Never> {
+            let fresh: TrackerSnapshot
+            do { fresh = try await api.fetchSnapshot(date: Date.trackerDateFormatter.string(from: now)) }
+            catch { return cache.loadSnapshot() ?? before }
+            let current = cache.loadSnapshot()
+            guard current == before, !Self.hasPendingTaskWrites(cache) else { return current ?? fresh }
+            do {
+                try cache.saveSnapshot(fresh)
+                let localSleep = cache.loadHealthSleep()
+                if let sleep = fresh.healthSleep, sleep.date == fresh.date,
+                   localSleep?.date != sleep.date || sleep.syncedAt >= (localSleep?.syncedAt ?? .distantPast) {
+                    try cache.saveHealthSleep(sleep)
+                } else if fresh.healthSleepError == nil, localSleep?.date != fresh.date {
+                    try cache.clearHealthSleep()
+                }
+                var state = cache.loadSyncState()
+                state.lastSuccessfulSync = Date()
+                state.lastError = nil
+                try cache.saveSyncState(state)
+                Logger(subsystem: "com.chriskremer.TrackerDashboard.widgets", category: "sync")
+                    .notice("Backend snapshot refreshed; queued saves retained: \(!state.pendingOperations.isEmpty)")
+            } catch {
+                // A cache write failure must not discard a valid backend result.
+            }
+            return fresh
+        }
+        inFlight = operation
+        let result = await operation.value
+        inFlight = nil
+        return result
+    }
+
+    private static func hasPendingTaskWrites(_ cache: SharedCache) -> Bool {
+        cache.loadSyncState().pendingOperations.contains {
+            switch $0.kind {
+            case .updateTask, .completeTask, .startTask, .stopTask: true
+            // Failed creates have no existing task row to protect. Keep the
+            // queued request, but don't let it freeze every widget indefinitely.
+            case .createTask, .logCaffeine, .logFood, .upsertSleep: false
+            }
+        }
+    }
 }
 
 struct TrackerWidgetProvider: TimelineProvider {
@@ -16,10 +121,13 @@ struct TrackerWidgetProvider: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TrackerWidgetEntry>) -> Void) {
-        let entry = entry()
-        let hasRunningTask = entry.snapshot.todayOpenTasks.contains { $0.start != nil && $0.stop == nil }
-        let interval = hasRunningTask ? 60 : 1800
-        completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(TimeInterval(interval)))))
+        Task {
+            let snapshot = await WidgetSnapshotLoader.shared.loadSnapshot()
+            let now = Date()
+            let entry = TrackerWidgetEntry(date: now, snapshot: snapshot)
+            let interval = min(300, snapshot.refreshInterval(configuredMinutes: AppSettings.shared.refreshIntervalMinutes, now: now))
+            completion(Timeline(entries: [entry], policy: .after(now.addingTimeInterval(interval))))
+        }
     }
 
     private func entry() -> TrackerWidgetEntry {

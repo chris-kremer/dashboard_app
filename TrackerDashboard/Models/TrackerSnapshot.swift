@@ -11,6 +11,8 @@ struct TrackerSnapshot: Codable, Equatable {
     var taskSuggestions: [TaskSuggestion]?
     var foodSuggestions: [FoodSuggestion]?
     var sleep: SleepEntry?
+    var healthSleep: HealthSleepEntry?
+    var healthSleepError: String?
     var freeTime: [FreeTimeEntry]?
 
     static var empty: TrackerSnapshot {
@@ -31,7 +33,20 @@ struct TrackerSnapshot: Codable, Equatable {
 }
 
 extension TrackerSnapshot {
-    var openEstimateMinutes: Int { todayOpenTasks.reduce(0) { $0 + max(0, $1.estimateMinutes ?? 0) } }
+    func hasRunningTask(at now: Date = Date()) -> Bool {
+        openTasks.contains { task in
+            guard task.isOpenDisplayTask, task.stop == nil,
+                  let start = task.dateTime(from: task.start) else { return false }
+            return start <= now
+        }
+    }
+
+    func refreshInterval(configuredMinutes: Int, now: Date = Date()) -> TimeInterval {
+        let normal = TimeInterval(max(5, configuredMinutes) * 60)
+        return hasRunningTask(at: now) ? min(normal, 5 * 60) : normal
+    }
+
+    var openEstimateMinutes: Int { todayOpenTasks.reduce(0) { $0 + $1.remainingEstimateMinutes(at: Date()) } }
 
     var finishedTaskCount: Int {
         schedule.filter { $0.date == date && $0.status == .done }.count
@@ -42,17 +57,44 @@ extension TrackerSnapshot {
         TrackerTime.unionMinutes(productiveIntervals(now: now))
     }
 
-    func productiveIntervals(now: Date = Date()) -> [Range<Int>] {
-        let today = date == Date.trackerDateFormatter.string(from: now)
-        let endOfDay = today ? TrackerTime.minute(Date.trackerTimeFormatter.string(from: now)) ?? 0 : 1440
-        return schedule.compactMap { item -> Range<Int>? in
-            guard item.date == date, !item.isFreeTimeCategory,
-                  [.done, .logged, .inProgress].contains(item.status),
-                  let start = TrackerTime.minute(item.start),
-                  let end = TrackerTime.minute(item.stop) ?? (today && item.status == .inProgress ? endOfDay : nil),
-                  min(end, endOfDay) > start else { return nil }
-            return start..<min(end, endOfDay)
+    /// One owner per productive minute, matching the category widget's
+    /// convention that the later row owns an overlap.
+    func productiveBreakdown(now: Date) -> (hours: [Int], categories: [(name: String, minutes: Int)]) {
+        var owners = Array<String?>(repeating: nil, count: 1440)
+        for task in coverageSchedule.sorted(by: { $0.rowNumber < $1.rowNumber }) where !task.isFreeTimeCategory {
+            let category = task.category.trimmingCharacters(in: .whitespacesAndNewlines)
+            for interval in task.trackedIntervals(on: date, now: now) {
+                for minute in interval { owners[minute] = category.isEmpty ? "Other" : category }
+            }
         }
+        var hours = Array(repeating: 0, count: 24)
+        var totals: [String: Int] = [:]
+        for (minute, owner) in owners.enumerated() {
+            guard let owner else { continue }
+            hours[minute / 60] += 1
+            totals[owner, default: 0] += 1
+        }
+        var categories: [(name: String, minutes: Int)] = []
+        for (name, minutes) in totals { categories.append((name, minutes)) }
+        categories.sort { lhs, rhs in
+            if lhs.minutes == rhs.minutes { return lhs.name < rhs.name }
+            return lhs.minutes > rhs.minutes
+        }
+        return (hours, categories)
+    }
+
+    func productiveIntervals(now: Date = Date()) -> [Range<Int>] {
+        coverageSchedule.flatMap { item -> [Range<Int>] in
+            guard !item.isFreeTimeCategory else { return [] }
+            return item.trackedIntervals(on: date, now: now)
+        }
+    }
+
+    /// Include same-day work held only in the open list. Prefer the daily row
+    /// when both lists contain it; old scheduling dates are not proof of elapsed work.
+    var coverageSchedule: [ScheduleItem] {
+        var seen = Set(schedule.map(\.id))
+        return schedule + openTasks.filter { seen.insert($0.id).inserted }
     }
 
     var todayOpenTasks: [ScheduleItem] {
@@ -81,18 +123,22 @@ enum TrackerTime {
         }
     }
 
-    /// Greedy interval packing keeps simultaneous entries visible on separate tracks.
-    static func laneAssignments(_ intervals: [Range<Int>]) -> [Int] {
-        var ends: [Int] = []
-        var result = Array(repeating: 0, count: intervals.count)
-        for index in intervals.indices.sorted(by: { intervals[$0].lowerBound < intervals[$1].lowerBound }) {
-            let interval = intervals[index]
-            let lane = ends.firstIndex { $0 <= interval.lowerBound } ?? ends.count
-            if lane == ends.count { ends.append(interval.upperBound) } else { ends[lane] = interval.upperBound }
-            result[index] = lane
+    /// Repeated clicks cycle through every block underneath the pointer,
+    /// including fully obscured and coincident entries.
+    static func timelineSelection(_ intervals: [Range<Int>], minute: Double, selected: Int?) -> Int? {
+        let hits = intervals.indices.filter {
+            Double(intervals[$0].lowerBound) <= minute && minute < Double(intervals[$0].upperBound)
         }
-        return result
+        if let selected, let position = hits.firstIndex(of: selected) {
+            return hits[(position + 1) % hits.count]
+        }
+        if let top = hits.last { return top }
+        func distance(_ interval: Range<Int>) -> Double {
+            max(Double(interval.lowerBound) - minute, minute - Double(interval.upperBound), 0)
+        }
+        return intervals.indices.min { distance(intervals[$0]) < distance(intervals[$1]) }
     }
+
     static func label(_ minutes: Int) -> String {
         let value = max(0, minutes)
         if value < 60 { return "\(value)m" }
@@ -119,6 +165,30 @@ enum TrackerTime {
 }
 
 extension ScheduleItem {
+    /// Actual elapsed minutes, clipped to the displayed day. A pause's stop time
+    /// freezes the interval; estimates and planned times never count as tracked.
+    func trackedIntervals(on day: String, now: Date = Date()) -> [Range<Int>] {
+        let today = Date.trackerDateFormatter.string(from: now)
+        guard status != .cancelled, let start = TrackerTime.minute(start),
+              Date.trackerDateFormatter.date(from: date) != nil,
+              Date.trackerDateFormatter.date(from: day) != nil, day <= today else { return [] }
+        let limit = day == today ? TrackerTime.minute(Date.trackerTimeFormatter.string(from: now)) ?? 0 : 1440
+        func clipped(_ start: Int, _ end: Int) -> [Range<Int>] {
+            let end = min(end, limit)
+            return end > start ? [start..<end] : []
+        }
+        if let stop = TrackerTime.minute(stop) {
+            guard date == day else { return [] }
+            if stop < start { return clipped(start, 1440) + clipped(0, stop) }
+            return clipped(start, stop)
+        }
+        // A time-only start on an older task cannot establish a continuous,
+        // multi-day session. Never fill today (or a past day) from that stale row.
+        guard date == day, day == today, isOpenDisplayTask,
+              let startedAt = dateTime(from: self.start), startedAt <= now else { return [] }
+        return clipped(start, limit)
+    }
+
     var isFreeTimeCategory: Bool {
         let value = category.lowercased().replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").trimmingCharacters(in: .whitespaces)
         // Keep legacy category names compatible with existing Sheet rows.

@@ -45,6 +45,8 @@ struct TodayView: View {
     @State private var showingCaffeine = false
     @State private var showingFood = false
     @State private var showingSleep = false
+    @State private var showingSleepSync = false
+    @State private var expanded = false
     @State private var busyTasks = Set<String>()
 
     private var currentTasks: [ScheduleItem] {
@@ -56,73 +58,130 @@ struct TodayView: View {
     }
     private var upcoming: [ScheduleItem] {
         let currentIDs = Set(currentTasks.map(\.id))
-        return Array(sync.snapshot.todayOpenTasks.filter { !currentIDs.contains($0.id) }.prefix(3))
+        return sync.snapshot.todayOpenTasks.filter { !currentIDs.contains($0.id) }
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
-                        if currentTasks.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Ready when you are").font(.title2.weight(.semibold))
-                                Text("Start a task below, or add something to your day.")
-                                    .font(.subheadline).foregroundStyle(.secondary)
+                    Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
+                        .font(.title.weight(.semibold)).foregroundStyle(TrackerStyle.ink)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 28) {
+                            VStack(alignment: .leading, spacing: 24) {
+                                currentTaskPanel
+                                upNextPanel
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(22)
-                            .background(TrackerStyle.soft, in: RoundedRectangle(cornerRadius: 26))
-                        } else {
-                            VStack(spacing: 12) {
-                                ForEach(currentTasks) { task in currentTask(task, now: context.date) }
-                            }
+                            .frame(minWidth: 340, maxWidth: .infinity)
+                            daySummary.frame(width: 342)
                         }
-                    }
-                    daySummary
-                    if !upcoming.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text("Up next").font(.headline)
-                                Spacer()
-                                Button("All tasks") { navigation.selectedSection = .tasks }.font(.caption)
-                            }
-                            ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, task in
-                                TaskRowView(task: task, rank: index + 1, compact: true)
-                                if index < upcoming.count - 1 { Divider() }
-                            }
+                        VStack(alignment: .leading, spacing: 24) {
+                            currentTaskPanel
+                            daySummary
+                            upNextPanel
                         }
                     }
                     if let error = sync.syncState.lastError {
                         Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
                     }
-                }.padding(20)
+                }.padding(14).trackerContentWidth(1100)
             }
             .background(TrackerStyle.background)
             .navigationTitle("").trackerInlineNavigationTitle()
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Menu {
-                    Button("Task / activity", systemImage: "plus") { showingAddTask = true }
-                    Button("Coffee", systemImage: "cup.and.saucer") { showingCaffeine = true }
+                HStack(spacing: 20) {
+                    Button("Add task", systemImage: "plus") { showingAddTask = true }
+                        .buttonStyle(.borderedProminent).labelStyle(.titleAndIcon)
+                    Button("Coffee", systemImage: "cup.and.saucer.fill") { showingCaffeine = true }
                     Button("Meal", systemImage: "fork.knife") { showingFood = true }
-                    Button("Sleep", systemImage: "bed.double") { showingSleep = true }
-                } label: {
-                    Label("Add", systemImage: "plus").font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 20).frame(minHeight: 44)
-                        .background(TrackerStyle.surface, in: Capsule())
+                    Button("Sleep", systemImage: "moon.stars.fill") { showingSleep = true }
                 }
-                .padding(.vertical, 8).frame(maxWidth: .infinity).background(TrackerStyle.background)
+                .buttonStyle(.bordered).controlSize(.regular).labelStyle(.iconOnly)
+                .padding(.vertical, 12).frame(maxWidth: .infinity)
+                .background(.bar)
             }
             .refreshable { await sync.refresh(); await mediaSync.refresh(date: sync.snapshot.date) }
             .sheet(isPresented: $showingAddTask) { AddTaskView() }
             .sheet(isPresented: $showingCaffeine) { LogCaffeineView() }
             .sheet(isPresented: $showingFood) { LogFoodView() }
-            .sheet(isPresented: $showingSleep) { NavigationStack { SleepEditView() } }
+            .sheet(isPresented: $showingSleep) {
+                NavigationStack { SleepEditView() }
+            }
+        }
+    }
+
+    private var currentTaskPanel: some View {
+        SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { context in
+            if currentTasks.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Ready when you are").font(.title2.weight(.semibold))
+                    Text("Start a task below, or add something to your day.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(22)
+                .background(TrackerStyle.soft, in: RoundedRectangle(cornerRadius: 26))
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(currentTasks) { task in currentTask(task, now: context.date) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var upNextPanel: some View {
+        let tasks = upcoming
+        if !tasks.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Up next").font(.headline)
+                    Spacer()
+                    Text("\(tasks.count) waiting").font(.caption).foregroundStyle(.secondary)
+                }
+                if expanded && tasks.count > 3 {
+                    ScrollView {
+                        taskRows(tasks)
+                    }
+                    .frame(height: min(390, CGFloat(tasks.count) * 84))
+                    .scrollIndicators(.visible)
+                } else {
+                    taskRows(Array(tasks.prefix(3)))
+                }
+                if tasks.count > 3 {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { expanded.toggle() }
+                    } label: {
+                        Label(expanded ? "Show fewer" : "All tasks (\(tasks.count))",
+                              systemImage: expanded ? "chevron.up" : "chevron.down")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .background(TrackerStyle.soft, in: Capsule())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(TrackerStyle.accent)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(18).background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 22))
+        } else if currentTasks.isEmpty && sync.snapshot.finishedTaskCount > 0 {
+            Label("All caught up for today", systemImage: "checkmark.seal.fill")
+                .font(.headline).foregroundStyle(TrackerStyle.accent)
+        }
+    }
+
+    private func taskRows(_ tasks: [ScheduleItem]) -> some View {
+        LazyVStack(spacing: 6) {
+            ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
+                TaskRowView(task: task, rank: index + 1, compact: true)
+                if index + 1 < tasks.count { Divider() }
+            }
         }
     }
 
     private func currentTask(_ task: ScheduleItem, now: Date) -> some View {
         let isPaused = task.stop != nil
-        let elapsed = max(0, Int((task.dateTime(from: task.stop) ?? now).timeIntervalSince(task.dateTime(from: task.start) ?? now)))
+        let start = sync.sessionStarts[task.id] ?? task.dateTime(from: task.start) ?? now
+        let elapsed = max(0, Int((task.dateTime(from: task.stop) ?? now).timeIntervalSince(start)))
         return VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top) {
@@ -137,20 +196,20 @@ struct TodayView: View {
                         navigation.selectedTask = task
                         navigation.selectedSection = .tasks
                     } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Edit \(task.task)")
+                    .buttonStyle(.plain).accessibilityLabel("Edit \(task.task)")
                 }
                 Text(task.task).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .firstTextBaseline) {
-                Text(String(format: "%d:%02d", elapsed / 60, elapsed % 60))
+                Text(String(format: "%d:%02d:%02d", elapsed / 3600, elapsed / 60 % 60, elapsed % 60))
                     .font(.system(.largeTitle, design: .rounded).weight(.regular)).monospacedDigit()
                 Spacer()
-                if let estimate = task.estimateMinutes {
+                if let estimate = task.sessionEstimateMinutes {
                     Text("of \(TrackerTime.label(estimate)) estimated").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if let estimate = task.estimateMinutes, estimate > 0 {
-                ProgressView(value: min(Double(elapsed) / Double(estimate * 60), 1)).tint(TrackerStyle.accent)
+            if let estimate = task.sessionEstimateMinutes, estimate > 0 {
+                ProgressView(value: min(task.readingProgress == nil ? Double(elapsed) / Double(estimate * 60) : Double(max(0, estimate - task.remainingEstimateMinutes(at: now))) / Double(estimate), 1)).tint(TrackerStyle.accent)
             }
             HStack(spacing: 10) {
                 Button {
@@ -176,8 +235,8 @@ struct TodayView: View {
     }
 
     private var daySummary: some View {
-        SwiftUI.TimelineView(.periodic(from: .now, by: 60)) { context in
-            let analyzer = CoverageGapAnalyzer(date: sync.snapshot.date, schedule: sync.snapshot.schedule,
+        SwiftUI.TimelineView(.everyMinute) { context in
+            let analyzer = CoverageGapAnalyzer(date: sync.snapshot.date, schedule: sync.snapshot.coverageSchedule,
                 freeTime: (sync.snapshot.freeTime ?? []) + mediaSync.trackedFreeTimeEntries(on: sync.snapshot.date),
                 healthSleep: sync.healthSleep, manualSleep: sync.snapshot.sleep, now: context.date)
             let total = max(1, analyzer.coverageEndMinute)
@@ -193,14 +252,22 @@ struct TodayView: View {
                     Text("Since 00:00").font(.caption).foregroundStyle(.secondary)
                 }
                 HStack(alignment: .top) {
-                    dayMetric(TrackerTime.label(productive), "Productive time")
+                    if let origin = sync.productiveTimerOrigin(minutes: productive, now: context.date) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(origin, style: .timer)
+                                .font(.title3.weight(.medium)).monospacedDigit().foregroundStyle(TrackerStyle.accent)
+                            Label("Productive time", systemImage: "bolt.fill").font(.caption2).foregroundStyle(TrackerStyle.accent)
+                        }
+                    } else {
+                        dayMetric(TrackerTime.label(productive), "Productive time")
+                    }
                     Spacer()
                     dayMetric("\(sync.snapshot.finishedTaskCount)", "Tasks finished")
                     Spacer()
                     Button {
                         navigation.selectedSection = .insights
                         navigation.showingCoverageGaps = true
-                    } label: { dayMetric("\(Int(Double(analyzer.loggedMinutes) / Double(total) * 100))%", "Logged ›") }
+                    } label: { dayMetric("\(Int((Double(analyzer.loggedMinutes) / Double(total) * 100).rounded()))%", "Logged ›") }
                     .buttonStyle(.plain)
                 }
                 GeometryReader { geometry in
@@ -219,9 +286,68 @@ struct TodayView: View {
                     legend("Media", TrackerStyle.freeTime)
                     legend("Unlogged", .secondary.opacity(0.3))
                 }.font(.caption2).foregroundStyle(.secondary)
+                Divider()
+                let sleep = sync.healthSleep?.totalMinutes ?? sync.snapshot.sleep?.sleepHours.map { Int(($0 * 60).rounded()) }
+                stat("Sleep", icon: "moon.stars.fill", value: sleep.map(TrackerTime.label) ?? "No record", tint: .indigo)
+                if sync.healthSleep != nil, !AppSettings.shared.usesLocalTestData {
+                    if !AppSettings.shared.syncHealthSleepEnabled {
+                        Button("Sync Health sleep to Mac", systemImage: "icloud.and.arrow.up") { showingSleepSync = true }
+                            .alert("Share sleep with your Mac?", isPresented: $showingSleepSync) {
+                                Button("Enable sync") {
+                                    AppSettings.shared.syncHealthSleepEnabled = true
+                                    Task { await sync.refreshHealthSleep(checkHistory: true) }
+                                }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Tracker will save the last seven days of sleep intervals and stages from Apple Health and future updates to your private backend. You can turn this off in Settings.")
+                            }
+                    } else if let error = sync.healthSleepSyncError {
+                        Text(error).font(.caption).foregroundStyle(.orange)
+                        Button("Retry sleep sync") { Task { await sync.refreshHealthSleep(checkHistory: true) } }
+                    } else if sync.healthSleep?.hasSameSleepData(as: sync.snapshot.healthSleep) == true {
+                        Label("Sleep shared with Mac", systemImage: "checkmark.icloud").font(.caption)
+                    }
+                }
+                stat("Media outside tasks", icon: "play.rectangle.fill", value: TrackerTime.label(free), tint: .orange)
+                stat("Estimates left", icon: "hourglass", value: TrackerTime.label(sync.snapshot.openEstimateMinutes), tint: .blue)
+                Button {
+                    navigation.selectedSection = .insights
+                    navigation.showingCoverageGaps = true
+                } label: {
+                    stat("Unlogged", icon: "clock.badge.questionmark", value: TrackerTime.label(gaps) + " ›", tint: .secondary)
+                }.buttonStyle(.plain)
+                Divider()
+                let finished = sync.snapshot.finishedTaskCount
+                let remaining = sync.snapshot.todayOpenTasks.count
+                HStack(spacing: 14) {
+                    ProgressRing(value: Double(finished) / Double(max(1, finished + remaining)),
+                                 color: TrackerStyle.accent, icon: remaining == 0 && finished > 0 ? "trophy.fill" : "checkmark")
+                        .frame(width: 54, height: 54)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(finished) of \(finished + remaining) tasks").font(.headline)
+                        Text(remaining == 0 ? (finished > 0 ? "Today’s list is clear" : "Add a task to get started") :
+                                "\(remaining) left today").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                Button("Explore insights", systemImage: "chart.xyaxis.line") { navigation.selectedSection = .insights }
+                    .frame(maxWidth: .infinity)
             }
+            .padding(14).background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 24))
         }
     }
+
+    private func stat(_ name: String, icon: String, value: String, tint: Color) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tint).frame(width: 26, height: 26)
+                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            Text(name).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).fontWeight(.semibold).monospacedDigit()
+        }
+        .contentShape(Rectangle())
+    }
+
     private func dayMetric(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(value).font(.title3.weight(.medium)).monospacedDigit()

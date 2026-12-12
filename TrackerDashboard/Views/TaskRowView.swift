@@ -6,6 +6,7 @@ struct TaskRowView: View {
     var rank: Int?
     var compact = false
     @State private var editing = false
+    @State private var confirmingDelete = false
     @State private var activeAction: TaskRowAction?
     @State private var startedAtOverride: Date?
     @State private var stoppedAtOverride: Date?
@@ -23,6 +24,14 @@ struct TaskRowView: View {
         }
         .sheet(isPresented: $editing) {
             EditTaskView(task: task)
+        }
+        .contextMenu {
+            Button("Edit task", systemImage: "pencil") { editing = true }
+            Button("Snooze 2 hours", systemImage: "clock.arrow.circlepath") { Task { await sync.snoozeTask(task) } }
+            Button("Delete task", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+        }
+        .confirmationDialog("Delete \(task.task)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete task", role: .destructive) { Task { await sync.deleteTask(task) } }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
             Button {
@@ -66,11 +75,18 @@ struct TaskRowView: View {
             .buttonStyle(.plain)
             .accessibilityHint("Edit task, notes and scheduling")
             startStopButton
+            Button { trigger(.done) } label: {
+                Image(systemName: activeAction == .done ? "checkmark.circle.fill" : "checkmark.circle")
+                    .font(.title2).foregroundStyle(TrackerStyle.accent).frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .help("Mark done").accessibilityLabel("Finish \(task.task)")
+            .buttonStyle(.plain).disabled(activeAction != nil)
             Menu {
                 Button("Mark done", systemImage: "checkmark") { trigger(.done) }
                 Button("Edit task", systemImage: "pencil") { editing = true }
                 Button("Snooze 2 hours", systemImage: "clock.arrow.circlepath") { Task { await sync.snoozeTask(task) } }
-                Button("Delete", systemImage: "trash", role: .destructive) { Task { await sync.deleteTask(task) } }
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44)
             }
@@ -84,7 +100,7 @@ struct TaskRowView: View {
         if let priority = task.priority { parts.append("P\(priority)") }
         if let adjusted = task.adjustedPriority { parts.append("AP \(adjusted)") }
         if !task.category.isEmpty { parts.append(task.category) }
-        if let estimate = task.estimateMinutes { parts.append(TrackerTime.label(estimate)) }
+        if let estimate = task.sessionEstimateMinutes { parts.append(TrackerTime.label(estimate)) }
         if let startedAt = taskStartDate() ?? startedAtOverride {
             parts.append(elapsedText(since: startedAt, until: stoppedAtOverride ?? task.dateTime(from: task.stop)))
         } else if let planned = task.plannedStart { parts.append(planned) }
@@ -125,6 +141,7 @@ struct TaskRowView: View {
     }
 
     private func trigger(_ action: TaskRowAction) {
+        guard activeAction == nil else { return }
         withAnimation(.spring(response: 0.24, dampingFraction: 0.7)) {
             activeAction = action
         }
@@ -150,6 +167,9 @@ struct TaskRowView: View {
                 withAnimation(.easeOut(duration: 0.18)) {
                     if activeAction == action {
                         activeAction = nil
+                        startedAtOverride = nil
+                        stoppedAtOverride = nil
+                        doneFillFraction = nil
                     }
                 }
             }
@@ -182,7 +202,7 @@ struct TaskRowView: View {
     }
 
     private func progressState(now: Date) -> (greenFraction: Double, yellowFraction: Double, orangeFraction: Double, redFraction: Double)? {
-        guard let estimate = task.estimateMinutes,
+        guard let estimate = task.sessionEstimateMinutes,
               estimate > 0,
               let startedAt = taskStartDate() ?? startedAtOverride
         else {
@@ -190,7 +210,7 @@ struct TaskRowView: View {
         }
 
         let effectiveNow = stoppedAtOverride ?? task.dateTime(from: task.stop) ?? now
-        let elapsedMinutes = max(0, effectiveNow.timeIntervalSince(startedAt) / 60)
+        let elapsedMinutes = task.readingProgress == nil ? max(0, effectiveNow.timeIntervalSince(startedAt) / 60) : Double(max(0, estimate - task.remainingEstimateMinutes(at: now)))
         let ratio = elapsedMinutes / Double(estimate)
         return (
             phaseFraction(ratio),

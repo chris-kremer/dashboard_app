@@ -15,6 +15,7 @@ enum InsightsSection {
 struct InsightsView: View {
     @Environment(SyncController.self) private var sync
     @Environment(MediaSyncController.self) private var mediaSync
+    @State private var coverageNow = Date()
     @Environment(AppNavigation.self) private var navigation
 
     private var adjustedWorkloadMinutes: Int {
@@ -22,7 +23,7 @@ struct InsightsView: View {
             if isCompletedForInsights(item) {
                 return total + completedWorkMinutes(for: item)
             }
-            return total + (item.estimateMinutes ?? 0)
+            return total + item.remainingEstimateMinutes(at: Date())
         }
     }
 
@@ -76,10 +77,11 @@ struct InsightsView: View {
     private var coverageAnalyzer: CoverageGapAnalyzer {
         CoverageGapAnalyzer(
             date: sync.snapshot.date,
-            schedule: sync.snapshot.schedule,
+            schedule: sync.snapshot.coverageSchedule,
             freeTime: trackedFreeTimeEntries,
             healthSleep: sync.healthSleep,
-            manualSleep: sync.snapshot.sleep
+            manualSleep: sync.snapshot.sleep,
+            now: coverageNow
         )
     }
 
@@ -154,8 +156,31 @@ struct InsightsView: View {
             }
     }
 
-    @State private var history: [String: TrackerSnapshot] = [:]
-    @State private var historyError = false
+    private enum Metric: String, CaseIterable {
+        case focus = "Productive", tasks = "Finished", sleep = "Sleep"
+
+        var color: Color {
+            switch self {
+            case .focus: TrackerStyle.accent
+            case .tasks: TrackerStyle.life
+            case .sleep: TrackerStyle.sleep
+            }
+        }
+
+        func value(_ day: InsightsHistory.Day) -> Int? {
+            switch self {
+            case .focus: day.productive
+            case .tasks: day.finished
+            case .sleep: day.sleep
+            }
+        }
+
+        func label(_ value: Int) -> String {
+            self == .tasks ? "\(value) task\(value == 1 ? "" : "s")" : TrackerTime.label(value)
+        }
+    }
+
+    @State private var metric = Metric.focus
     @State private var selectedHistoryDate: String?
     var section: InsightsSection = .overview
 
@@ -183,7 +208,7 @@ struct InsightsView: View {
                             if sync.healthSleep != nil || sync.snapshot.sleep != nil { sleepCard() }
                         case .overview: EmptyView()
                         }
-                    }.padding(20)
+                    }.padding(20).trackerContentWidth(1000)
                 }
                 .background(TrackerStyle.background)
                 .navigationTitle(section.title)
@@ -191,60 +216,43 @@ struct InsightsView: View {
                 .task { await mediaSync.refresh(date: sync.snapshot.date) }
             }
         }
+        .onAppear { coverageNow = Date() }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { coverageNow = $0 }
     }
 
     private var overview: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 TrackerSectionHeader(title: "Insights", detail: sync.snapshot.date)
-                HStack(alignment: .top) {
-                    metricPair(title: "Productive time", value: TrackerTime.label(sync.snapshot.productiveMinutes()), tint: TrackerStyle.ink)
-                    Spacer()
-                    NavigationLink {
-                        CompletedTasksDetailView(tasks: completedTaskItems)
-                    } label: {
-                        metricPair(title: "Tasks finished", value: "\(sync.snapshot.finishedTaskCount)", tint: TrackerStyle.ink)
-                    }.buttonStyle(.plain)
+                highlights
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(alignment: .leading, spacing: 20) { productiveOverview }
+                            .frame(minWidth: 355, maxWidth: .infinity)
+                        VStack(alignment: .leading, spacing: 14) { overviewLinks }
+                            .frame(minWidth: 330, maxWidth: .infinity)
+                    }
+                    VStack(alignment: .leading, spacing: 20) {
+                        productiveOverview
+                        overviewLinks
+                    }
                 }
-                .padding(20)
-                .background(TrackerStyle.soft, in: RoundedRectangle(cornerRadius: 24))
-                productiveTrend
-                NavigationLink { WorkloadDetailView(tasks: remainingWorkloadItems) } label: {
-                    TrackerDisclosure(title: "Workload", detail: "\(remainingWorkloadItems.count) open tasks · estimated",
-                        value: TrackerTime.label(sync.snapshot.openEstimateMinutes))
-                }.buttonStyle(.plain)
-                NavigationLink { CoverageGapsDetailView(date: sync.snapshot.date) } label: {
-                    VStack(spacing: 0) {
-                        TrackerDisclosure(title: "Logged coverage",
-                            detail: "\(TrackerTime.label(max(0, loggedCoverageDenominatorMinutes - loggedMinutes))) unlogged · \(coverageGaps.count) gaps over 5 min",
-                            value: "\(loggedCoveragePercent)%")
-                        ProgressView(value: loggedCoverageShare)
-                            .tint(TrackerStyle.accent).padding(.horizontal, 17).padding(.bottom, 17)
-                    }.background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 20))
-                }.buttonStyle(.plain)
-                NavigationLink { InsightsView(section: .freeTime) } label: {
-                    TrackerDisclosure(title: "Media", detail: "YouTube, X & recent sessions")
-                }.buttonStyle(.plain)
-                NavigationLink { InsightsView(section: .logs) } label: {
-                    TrackerDisclosure(title: "Daily logs", detail: "Meals, caffeine & sleep")
-                }.buttonStyle(.plain)
-                if urgentKnownCount > 0 {
-                    NavigationLink { UrgentTasksDetailView(completed: urgentCompletedItems, open: urgentOpenItems) } label: {
-                        TrackerDisclosure(title: "Priority tasks", detail: "\(urgentCompletedItems.count) of \(urgentKnownCount) AP 10+ finished",
-                            value: "\(urgentCompletionPercent)%")
-                    }.buttonStyle(.plain)
-                }
+
             }
             .padding(20)
+            .trackerContentWidth(1100)
         }
         .background(TrackerStyle.background)
         .navigationTitle("").trackerInlineNavigationTitle()
         .refreshable {
             await sync.refresh()
             await mediaSync.refresh(date: sync.snapshot.date)
-            await loadHistory()
+            await sync.loadInsights(force: true)
         }
-        .task(id: sync.snapshot.date) { await loadHistory() }
+        .task(id: sync.snapshot.date) {
+            selectedHistoryDate = nil
+            await sync.loadInsights()
+        }
     }
 
     private var dailyLogs: some View {
@@ -261,68 +269,190 @@ struct InsightsView: View {
         }.buttonStyle(.plain)
     }
 
-    private var trendDates: [String] {
-        let end = Date.trackerDateFormatter.date(from: sync.snapshot.date) ?? Date()
-        return (0..<7).reversed().compactMap {
-            Calendar.current.date(byAdding: .day, value: -$0, to: end).map { Date.trackerDateFormatter.string(from: $0) }
+    private var highlights: some View {
+        let snapshot = sync.snapshot
+        let minutes = snapshot.productiveMinutes(now: coverageNow)
+        let finished = snapshot.finishedTaskCount
+        let count = finished + snapshot.todayOpenTasks.count
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), spacing: 14)], spacing: 14) {
+            highlight("Productive", TrackerTime.label(minutes), fraction: Double(minutes) / Double(max(1, loggedMinutes)),
+                      detail: "of \(TrackerTime.label(loggedMinutes)) logged", icon: "bolt.fill", color: TrackerStyle.accent)
+            NavigationLink { CompletedTasksDetailView(tasks: completedTaskItems) } label: {
+                highlight("Finished", "\(finished) of \(count)", fraction: Double(finished) / Double(max(1, count)),
+                          detail: "View tasks ›", icon: "checkmark", color: TrackerStyle.life)
+            }.buttonStyle(.plain)
+            NavigationLink { CoverageGapsDetailView(date: snapshot.date) } label: {
+                highlight("Day logged", "\(loggedCoveragePercent)%", fraction: loggedCoverageShare,
+                          detail: "\(coverageGaps.count) gaps over 5 min ›", icon: "clock.fill", color: TrackerStyle.sleep)
+            }.buttonStyle(.plain)
         }
     }
 
-    private func minutesForTrend(_ date: String) -> Int? {
-        if date == sync.snapshot.date { return sync.snapshot.productiveMinutes() }
-        return history[date]?.productiveMinutes()
+    private func highlight(_ title: String, _ amount: String, fraction: Double, detail: String,
+                           icon: String, color: Color) -> some View {
+        HStack(spacing: 14) {
+            ProgressRing(value: fraction, color: color, icon: icon).frame(width: 54, height: 54)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text(amount).font(.system(.title2, design: .rounded).bold()).monospacedDigit()
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16).background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 20))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var productiveOverview: some View {
+        Group {
+            productiveTrend
+            let hours = sync.snapshot.productiveBreakdown(now: coverageNow).hours
+            let peak = hours.indices.max { hours[$0] < hours[$1] } ?? 0
+            VStack(alignment: .leading, spacing: 14) {
+                Label("Today by hour", systemImage: "sun.max.fill").font(.headline)
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(hours.indices, id: \.self) { hour in
+                        ZStack(alignment: .bottom) {
+                            Capsule().fill(TrackerStyle.accent.opacity(0.08))
+                            Capsule().fill(hour == peak ? TrackerStyle.life : TrackerStyle.accent)
+                                .frame(height: CGFloat(hours[hour]) * 1.4)
+                        }
+                        .frame(height: 84)
+                        .help("\(hour):00 · \(hours[hour]) productive minutes")
+                        .accessibilityLabel("\(hour) o’clock, \(hours[hour]) productive minutes")
+                    }
+                }
+                HStack {
+                    ForEach([0, 6, 12, 18, 24], id: \.self) { hour in
+                        if hour > 0 { Spacer() }
+                        Text(String(format: "%02d", hour))
+                    }
+                }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if hours[peak] > 0 {
+                    Label(String(format: "Peak hour %02d:00 · %d min productive", peak, hours[peak]), systemImage: "bolt.fill")
+                        .foregroundStyle(TrackerStyle.accent)
+                } else {
+                    Text("Start a task to see when you get the most done.").foregroundStyle(.secondary)
+                }
+            }
+            .padding(18).background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 20))
+        }
+    }
+
+    private var overviewLinks: some View {
+        Group {
+            let categories = sync.snapshot.productiveBreakdown(now: coverageNow).categories
+            if let first = categories.first {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Where focus went", systemImage: "chart.bar.xaxis").font(.headline)
+                    ForEach(Array(categories.prefix(4).enumerated()), id: \.element.name) { index, item in
+                        VStack(spacing: 5) {
+                            HStack {
+                                Text(item.name).lineLimit(1)
+                                Spacer()
+                                Text(TrackerTime.label(item.minutes)).monospacedDigit().fontWeight(.medium)
+                            }
+                            GeometryReader { proxy in
+                                Capsule().fill(TrackerStyle.soft)
+                                Capsule().fill([TrackerStyle.accent, TrackerStyle.life, TrackerStyle.sleep, TrackerStyle.freeTime][index])
+                                    .frame(width: proxy.size.width * CGFloat(item.minutes) / CGFloat(first.minutes))
+                            }.frame(height: 7)
+                        }.accessibilityElement(children: .combine)
+                    }
+                    if categories.count > 4 {
+                        Text("+ \(categories.count - 4) other categories").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(18).background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 20))
+            }
+            NavigationLink { WorkloadDetailView(tasks: remainingWorkloadItems) } label: {
+                TrackerDisclosure(title: "Workload", detail: "\(remainingWorkloadItems.count) open tasks · estimated",
+                    value: TrackerTime.label(sync.snapshot.openEstimateMinutes))
+            }.buttonStyle(.plain)
+            NavigationLink { CoverageGapsDetailView(date: sync.snapshot.date) } label: {
+                VStack(spacing: 0) {
+                    TrackerDisclosure(title: "Logged coverage",
+                        detail: "\(TrackerTime.label(max(0, loggedCoverageDenominatorMinutes - loggedMinutes))) unlogged · \(coverageGaps.count) gaps over 5 min",
+                        value: "\(loggedCoveragePercent)%")
+                    ProgressView(value: loggedCoverageShare)
+                        .tint(TrackerStyle.accent).padding(.horizontal, 17).padding(.bottom, 17)
+                }.background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 20))
+            }.buttonStyle(.plain)
+            NavigationLink { InsightsView(section: .freeTime) } label: {
+                TrackerDisclosure(title: "Media", detail: "YouTube, X & recent sessions", value: TrackerTime.label(trackedFreeTimeMinutes))
+            }.buttonStyle(.plain)
+            NavigationLink { InsightsView(section: .logs) } label: {
+                TrackerDisclosure(title: "Daily logs", detail: "\(sync.snapshot.food.count) meals · \(sync.snapshot.caffeine.count) drinks", value: "Sleep \(sleepValue)")
+            }.buttonStyle(.plain)
+            if urgentKnownCount > 0 {
+                NavigationLink { UrgentTasksDetailView(completed: urgentCompletedItems, open: urgentOpenItems) } label: {
+                    TrackerDisclosure(title: "Priority tasks", detail: "\(urgentCompletedItems.count) of \(urgentKnownCount) AP 10+ finished",
+                        value: "\(urgentCompletionPercent)%")
+                }.buttonStyle(.plain)
+            }
+        }
     }
 
     private var productiveTrend: some View {
-        let selected = selectedHistoryDate ?? sync.snapshot.date
-        let maximum = max(1, trendDates.compactMap(minutesForTrend).max() ?? 1)
-        return VStack(alignment: .leading, spacing: 12) {
+        let today = sync.snapshot.date
+        let dates = InsightsHistory.dates(endingOn: today)
+        let selected = selectedHistoryDate ?? today
+        var days = sync.insights.days
+        days[today] = InsightsHistory.Day(sync.snapshot, health: sync.healthSleep, now: coverageNow)
+        let values = days.compactMapValues(metric.value)
+        let maximum = max(1, values.values.max() ?? 1)
+        let average = values.values.reduce(0, +) / max(1, values.count)
+        return VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Text("Productive time").font(.headline)
+                Text("Last 7 days").font(.headline)
                 Spacer()
-                Text("Last 7 days").font(.caption).foregroundStyle(.secondary)
+                if sync.insights.loading { ProgressView().controlSize(.small) }
+                Button { Task { await sync.loadInsights(force: true) } } label: {
+                    Image(systemName: "arrow.clockwise")
+                }.buttonStyle(.borderless).disabled(sync.insights.loading).help("Refresh all seven days")
             }
-            HStack(alignment: .bottom, spacing: 6) {
-                ForEach(trendDates, id: \.self) { date in
-                    let minutes = minutesForTrend(date)
+            Picker("Compare", selection: $metric) {
+                ForEach(Metric.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden()
+            HStack(alignment: .bottom, spacing: 5) {
+                ForEach(dates, id: \.self) { date in
+                    let value = values[date]
+                    let label = Date.trackerDateFormatter.date(from: date)?.formatted(.dateTime.weekday(.abbreviated)) ?? date
                     Button { selectedHistoryDate = date } label: {
-                        VStack(spacing: 7) {
+                        VStack(spacing: 8) {
                             ZStack(alignment: .bottom) {
-                                Color.clear.frame(height: 80)
-                                if let minutes {
-                                    RoundedRectangle(cornerRadius: 5)
-                                        .fill(TrackerStyle.accent.opacity(date == selected ? 1 : 0.3))
-                                        .frame(height: max(1, CGFloat(minutes) / CGFloat(maximum) * 80))
+                                RoundedRectangle(cornerRadius: 7).fill(metric.color.opacity(0.07))
+                                if let value {
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(metric.color.opacity(date == selected ? 1 : 0.53).gradient)
+                                        .frame(height: max(2, 114 * CGFloat(value) / CGFloat(maximum)))
                                 } else {
                                     Text("–").foregroundStyle(.secondary)
                                 }
-                            }.frame(maxWidth: 28)
-                            Text(Date.trackerDateFormatter.date(from: date)?.formatted(.dateTime.weekday(.abbreviated)) ?? date)
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 100)
-                        .contentShape(Rectangle())
+                            }.frame(maxWidth: 32, minHeight: 114, maxHeight: 114)
+                            Text(label).font(.caption.weight(date == selected ? .bold : .regular))
+                        }.frame(maxWidth: .infinity).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(date): \(minutes.map(TrackerTime.label) ?? "Unavailable") productive")
+                    .help(value.map(metric.label) ?? "No record")
+                    .accessibilityLabel("\(date), \(value.map(metric.label) ?? "No record")")
                     .accessibilityAddTraits(date == selected ? .isSelected : [])
                 }
             }
-            Text("\(selected) · \(minutesForTrend(selected).map(TrackerTime.label) ?? "Unavailable")\(selected == Date.trackerDateFormatter.string(from: Date()) ? " so far" : "")")
-                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .trailing)
-            if historyError {
-                Text("Some history is unavailable. Pull to refresh.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text(selected == today ? "Today" : selected)
+                Spacer()
+                Text(values[selected].map(metric.label) ?? "No record").fontWeight(.bold).monospacedDigit()
+            }.foregroundStyle(metric.color)
+            if !values.isEmpty {
+                Text("Daily average · \(metric.label(average)) across \(values.count) recorded days")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !sync.insights.failed.isEmpty {
+                Text("Some days couldn’t refresh. Any saved values are still shown.").font(.caption).foregroundStyle(.secondary)
             }
         }
-    }
-
-    private func loadHistory() async {
-        historyError = false
-        for date in trendDates where date != sync.snapshot.date {
-            guard !Task.isCancelled else { return }
-            do { history[date] = try await TrackerAPIClient.shared.fetchSnapshot(date: date) }
-            catch { historyError = true }
-        }
+        .padding(18).background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var workloadCard: some View {
@@ -905,80 +1035,7 @@ struct InsightsView: View {
         item.actualMinutes ?? item.estimateMinutes ?? 0
     }
 
-    private var mergedLoggedIntervals: [LoggedInterval] {
-        let intervals = loggedIntervals.sorted { ($0.start, $0.end) < ($1.start, $1.end) }
-        return intervals.reduce(into: [LoggedInterval]()) { merged, interval in
-            guard interval.end > interval.start else { return }
-            if let last = merged.last, interval.start <= last.end {
-                merged[merged.count - 1] = LoggedInterval(start: last.start, end: max(last.end, interval.end))
-            } else {
-                merged.append(interval)
-            }
-        }
-    }
 
-    private var loggedIntervals: [LoggedInterval] {
-        var intervals = sync.snapshot.schedule.compactMap(scheduleLoggedInterval)
-        intervals.append(contentsOf: trackedFreeTimeEntries.compactMap(freeTimeLoggedInterval))
-        if let healthSleep = sync.healthSleep {
-            intervals.append(contentsOf: healthSleepLoggedIntervals(healthSleep))
-        } else if let sleep = sync.snapshot.sleep {
-            intervals.append(contentsOf: sleepLoggedIntervals(sleep))
-        }
-        return intervals
-    }
-
-    private func scheduleLoggedInterval(_ item: ScheduleItem) -> LoggedInterval? {
-        guard let start = minutes(item.start) else { return nil }
-        let end = minutes(item.stop) ?? runningEndMinute(for: item)
-        guard let end else { return nil }
-        return LoggedInterval(start: start, end: max(start + 1, end))
-    }
-
-    private func freeTimeLoggedInterval(_ item: FreeTimeEntry) -> LoggedInterval? {
-        guard let start = minutes(item.start ?? item.time) else { return nil }
-        let fallbackEnd = start + max(item.durationMinutes ?? 30, 15)
-        let end = minutes(item.end) ?? fallbackEnd
-        return LoggedInterval(start: start, end: max(start + 1, end))
-    }
-
-    private func sleepLoggedIntervals(_ item: SleepEntry) -> [LoggedInterval] {
-        let start = minutes(item.sleepStart) ?? 0
-        guard let end = minutes(item.actualWake ?? item.plannedWake ?? item.alarmTime) else { return [] }
-        if end >= start {
-            return [LoggedInterval(start: start, end: max(start + 1, end))]
-        }
-        return [
-            LoggedInterval(start: start, end: 24 * 60),
-            LoggedInterval(start: 0, end: max(1, end))
-        ]
-    }
-
-    private func healthSleepLoggedIntervals(_ item: HealthSleepEntry) -> [LoggedInterval] {
-        item.intervals.flatMap { interval -> [LoggedInterval] in
-            let start = minutes(interval.startTime) ?? 0
-            let end = minutes(interval.endTime) ?? 0
-            if end >= start {
-                return [LoggedInterval(start: start, end: end)]
-            }
-            return [
-                LoggedInterval(start: start, end: 24 * 60),
-                LoggedInterval(start: 0, end: end)
-            ]
-        }
-    }
-
-    private func runningEndMinute(for item: ScheduleItem) -> Int? {
-        guard item.date == Date.trackerDateFormatter.string(from: Date()) else { return nil }
-        return minutes(Date.trackerTimeFormatter.string(from: Date()))
-    }
-
-    private func minutes(_ value: String?) -> Int? {
-        guard let value else { return nil }
-        let parts = value.split(separator: ":").compactMap { Int(String($0)) }
-        guard parts.count >= 2 else { return nil }
-        return min(max(parts[0] * 60 + parts[1], 0), 24 * 60)
-    }
 
     private func freeTimeDetail(_ entry: FreeTimeEntry) -> String {
         if let start = entry.start, let end = entry.end {
@@ -997,214 +1054,6 @@ struct InsightsView: View {
         let latest = [status.youtube.latestEventAt, status.x.latestEventAt].compactMap { $0 }.max()
         guard let latest else { return true }
         return Date().timeIntervalSince(latest) > 24 * 60 * 60
-    }
-}
-
-private struct LoggedInterval {
-    let start: Int
-    let end: Int
-}
-
-private struct CoverageInterval {
-    let start: Int
-    let end: Int
-    let title: String
-}
-
-struct CoverageGap: Identifiable, Hashable {
-    let date: String
-    let start: Int
-    let end: Int
-    let previousTitle: String?
-    let nextTitle: String?
-
-    var id: String { "\(date):\(start):\(end)" }
-    var durationMinutes: Int { max(0, end - start) }
-    var startLabel: String { Self.timeLabel(start) }
-    var endLabel: String { Self.timeLabel(end) }
-
-    var question: String {
-        "What did you do between \(startLabel) and \(endLabel)?"
-    }
-
-    var surroundingContext: String {
-        switch (previousTitle, nextTitle) {
-        case let (previous?, next?):
-            return "This was after finishing \(previous) and before beginning \(next)."
-        case let (previous?, nil):
-            return "This was after finishing \(previous)."
-        case let (nil, next?):
-            return "This was before beginning \(next)."
-        case (nil, nil):
-            return "There is no surrounding logged activity."
-        }
-    }
-
-    private static func timeLabel(_ minute: Int) -> String {
-        let bounded = min(max(minute, 0), 24 * 60)
-        return String(format: "%02d:%02d", bounded / 60, bounded % 60)
-    }
-}
-
-struct CoverageGapAnalyzer {
-    let date: String
-    let schedule: [ScheduleItem]
-    let freeTime: [FreeTimeEntry]
-    let healthSleep: HealthSleepEntry?
-    let manualSleep: SleepEntry?
-    var now = Date()
-
-    var coverageEndMinute: Int {
-        if date == Date.trackerDateFormatter.string(from: now) {
-            return max(Self.minute(Date.trackerTimeFormatter.string(from: now)) ?? 1, 1)
-        }
-        return 24 * 60
-    }
-
-    var loggedMinutes: Int {
-        mergedIntervals.reduce(0) { $0 + max(0, $1.end - $1.start) }
-    }
-
-    var gaps: [CoverageGap] {
-        let intervals = coverageIntervals
-            .filter { $0.end > 0 && $0.start < coverageEndMinute }
-            .map {
-                CoverageInterval(
-                    start: max(0, $0.start),
-                    end: min(coverageEndMinute, $0.end),
-                    title: $0.title
-                )
-            }
-            .filter { $0.end > $0.start }
-            .sorted { ($0.start, $0.end) < ($1.start, $1.end) }
-
-        var result: [CoverageGap] = []
-        var cursor = 0
-        var previousTitle: String?
-
-        for interval in intervals {
-            if interval.end <= cursor { continue }
-            if interval.start > cursor {
-                if interval.start - cursor > 5 {
-                    result.append(CoverageGap(
-                        date: date,
-                        start: cursor,
-                        end: interval.start,
-                        previousTitle: previousTitle,
-                        nextTitle: interval.title
-                    ))
-                }
-                cursor = interval.start
-            }
-            if interval.end > cursor {
-                cursor = interval.end
-                previousTitle = interval.title
-            }
-            if cursor >= coverageEndMinute { break }
-        }
-
-        if coverageEndMinute - cursor > 5 {
-            result.append(CoverageGap(
-                date: date,
-                start: cursor,
-                end: coverageEndMinute,
-                previousTitle: previousTitle,
-                nextTitle: nil
-            ))
-        }
-        return result
-    }
-
-    private var mergedIntervals: [CoverageInterval] {
-        coverageIntervals
-            .map {
-                CoverageInterval(
-                    start: max(0, min($0.start, coverageEndMinute)),
-                    end: max(0, min($0.end, coverageEndMinute)),
-                    title: $0.title
-                )
-            }
-            .filter { $0.end > $0.start }
-            .sorted { ($0.start, $0.end) < ($1.start, $1.end) }
-            .reduce(into: [CoverageInterval]()) { merged, interval in
-                if let last = merged.last, interval.start <= last.end {
-                    let title = interval.end > last.end ? interval.title : last.title
-                    merged[merged.count - 1] = CoverageInterval(
-                        start: last.start,
-                        end: max(last.end, interval.end),
-                        title: title
-                    )
-                } else {
-                    merged.append(interval)
-                }
-            }
-    }
-
-    private var coverageIntervals: [CoverageInterval] {
-        var intervals = schedule.flatMap(scheduleIntervals)
-        intervals.append(contentsOf: freeTime.flatMap(freeTimeIntervals))
-        if let healthSleep {
-            intervals.append(contentsOf: healthSleep.intervals.flatMap {
-                splitInterval(start: $0.startTime, end: $0.endTime, title: "Sleep")
-            })
-        } else if let manualSleep {
-            let end = manualSleep.actualWake ?? manualSleep.plannedWake ?? manualSleep.alarmTime
-            intervals.append(contentsOf: splitInterval(
-                start: manualSleep.sleepStart ?? "00:00",
-                end: end,
-                title: "Sleep"
-            ))
-        }
-        return intervals
-    }
-
-    private func scheduleIntervals(_ item: ScheduleItem) -> [CoverageInterval] {
-        guard let start = Self.minute(item.start) else { return [] }
-        let end = Self.minute(item.stop) ?? runningEnd(for: item)
-        guard let end else { return [] }
-        if end < start, item.stop != nil {
-            return [
-                CoverageInterval(start: start, end: 24 * 60, title: item.task),
-                CoverageInterval(start: 0, end: max(1, end), title: item.task)
-            ]
-        }
-        return [CoverageInterval(start: start, end: max(start + 1, end), title: item.task)]
-    }
-
-    private func freeTimeIntervals(_ item: FreeTimeEntry) -> [CoverageInterval] {
-        guard let start = Self.minute(item.start ?? item.time) else { return [] }
-        let fallbackEnd = start + max(item.durationMinutes ?? 30, 15)
-        let end = Self.minute(item.end) ?? fallbackEnd
-        if end < start, item.end != nil {
-            return [
-                CoverageInterval(start: start, end: 24 * 60, title: item.label),
-                CoverageInterval(start: 0, end: max(1, end), title: item.label)
-            ]
-        }
-        return [CoverageInterval(start: start, end: max(start + 1, end), title: item.label)]
-    }
-
-    private func runningEnd(for item: ScheduleItem) -> Int? {
-        guard item.date == Date.trackerDateFormatter.string(from: now) else { return nil }
-        return Self.minute(Date.trackerTimeFormatter.string(from: now))
-    }
-
-    private func splitInterval(start: String?, end: String?, title: String) -> [CoverageInterval] {
-        guard let start = Self.minute(start), let end = Self.minute(end) else { return [] }
-        if end >= start {
-            return [CoverageInterval(start: start, end: max(start + 1, end), title: title)]
-        }
-        return [
-            CoverageInterval(start: start, end: 24 * 60, title: title),
-            CoverageInterval(start: 0, end: max(1, end), title: title)
-        ]
-    }
-
-    private static func minute(_ value: String?) -> Int? {
-        guard let value else { return nil }
-        let parts = value.split(separator: ":").compactMap { Int(String($0)) }
-        guard parts.count >= 2 else { return nil }
-        return min(max(parts[0] * 60 + parts[1], 0), 24 * 60)
     }
 }
 
@@ -1262,16 +1111,18 @@ private struct ArcGaugeShape: Shape {
 struct CoverageGapsDetailView: View {
     @Environment(SyncController.self) private var sync
     @Environment(MediaSyncController.self) private var mediaSync
+    @State private var coverageNow = Date()
     let date: String
     @State private var selectedGap: CoverageGap?
 
     private var analyzer: CoverageGapAnalyzer {
         CoverageGapAnalyzer(
             date: date,
-            schedule: sync.snapshot.schedule,
+            schedule: sync.snapshot.coverageSchedule,
             freeTime: (sync.snapshot.freeTime ?? []) + mediaSync.trackedFreeTimeEntries(on: date),
             healthSleep: sync.healthSleep,
-            manualSleep: sync.snapshot.sleep
+            manualSleep: sync.snapshot.sleep,
+            now: coverageNow
         )
     }
 
@@ -1324,6 +1175,8 @@ struct CoverageGapsDetailView: View {
                 }
             }
         }
+        .onAppear { coverageNow = Date() }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { coverageNow = $0 }
         .navigationTitle("Coverage Gaps")
         .trackerInlineNavigationTitle()
         .sheet(item: $selectedGap) { gap in
@@ -1415,8 +1268,10 @@ private struct LogCoverageGapView: View {
                         .disabled(!canSave)
                 }
             }
+            .trackerFormStyle()
             .interactiveDismissDisabled(isSaving)
         }
+        .trackerSheetSize()
     }
 
     private var formattedDate: String {
@@ -1466,7 +1321,7 @@ private struct WorkloadDetailView: View {
     let tasks: [ScheduleItem]
 
     private var totalMinutes: Int {
-        tasks.reduce(0) { $0 + ($1.estimateMinutes ?? 0) }
+        tasks.reduce(0) { $0 + $1.remainingEstimateMinutes(at: Date()) }
     }
 
     var body: some View {
@@ -1527,7 +1382,7 @@ private struct UrgentTasksDetailView: View {
     let open: [ScheduleItem]
 
     private var total: Int { completed.count + open.count }
-    private var estimatedMinutes: Int { open.reduce(0) { $0 + max(0, $1.estimateMinutes ?? 0) } }
+    private var estimatedMinutes: Int { open.reduce(0) { $0 + $1.remainingEstimateMinutes(at: Date()) } }
 
     var body: some View {
         ScrollView {
@@ -1611,7 +1466,7 @@ private struct UrgentTasksDetailView: View {
     private func metadata(_ task: ScheduleItem) -> String {
         var values = [task.category].filter { !$0.isEmpty }
         if let priority = task.priority { values.append("P\(priority)") }
-        if let estimate = task.estimateMinutes { values.append("Est. \(TrackerTime.label(estimate))") }
+        if let estimate = task.sessionEstimateMinutes { values.append("Est. \(TrackerTime.label(estimate))") }
         if let start = task.start {
             values.append(task.stop.map { "\(start)–\($0)" } ?? "Started \(start)")
         } else if let stop = task.stop { values.append("Stopped \(stop)") }
@@ -1644,7 +1499,7 @@ private struct InsightTaskRow: View {
                     .foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
-                if let estimate = task.estimateMinutes {
+                if let estimate = task.sessionEstimateMinutes {
                     Label("\(estimate)m", systemImage: "timer")
                 }
                 if let priority = task.priority {

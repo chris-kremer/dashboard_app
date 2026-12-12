@@ -6,21 +6,32 @@ actor TrackerAPIClient {
     private let session: URLSession
     private let settings: AppSettings
     private let testStore: LocalTestStore
-    private let usesTestData: Bool
+    private let testDataOverride: Bool?
+    private let tokenOverride: String?
+    private let baseURLOverride: String?
+    private let allowsKeychainInteraction: Bool
+    private var usesTestData: Bool { testDataOverride ?? settings.usesLocalTestData }
 
     init(session: URLSession = .shared, settings: AppSettings = .shared,
-         testStore: LocalTestStore = .shared, usesTestData: Bool? = nil) {
+         testStore: LocalTestStore = .shared, usesTestData: Bool? = nil,
+         tokenOverride: String? = nil, baseURLOverride: String? = nil,
+         allowsKeychainInteraction: Bool = true) {
         self.session = session
         self.settings = settings
         self.testStore = testStore
-        self.usesTestData = usesTestData ?? settings.usesLocalTestData
+        self.testDataOverride = usesTestData
+        self.tokenOverride = tokenOverride
+        self.baseURLOverride = baseURLOverride
+        self.allowsKeychainInteraction = allowsKeychainInteraction
     }
 
     func fetchSnapshot(date: String = Date.trackerDateFormatter.string(from: Date())) async throws -> TrackerSnapshot {
         var components = URLComponents(url: try baseURL().appendingPathComponent("snapshot"), resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "date", value: date)]
         guard let url = components?.url else { throw APIError.invalidURL }
-        return try await send(URLRequest(url: url), responseType: TrackerSnapshot.self)
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        return try await send(request, responseType: TrackerSnapshot.self)
     }
 
     func createTask(_ request: CreateTaskRequest) async throws -> ScheduleItem {
@@ -65,6 +76,21 @@ actor TrackerAPIClient {
         try await sendJSON(request, method: "POST", path: "sleep", responseType: SleepEntry.self)
     }
 
+    func fetchHealthSleep(date: String) async throws -> HealthSleepEntry? {
+        struct Record: Decodable { let sleep: HealthSleepEntry? }
+        var components = URLComponents(url: try baseURL().appendingPathComponent("health/sleep"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "date", value: date)]
+        guard let url = components?.url else { throw APIError.invalidURL }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        let record = try await send(request, responseType: Record.self)
+        guard record.sleep == nil || record.sleep?.date == date else { throw APIError.invalidResponse }
+        return record.sleep
+    }
+
+    func syncHealthSleep(_ sleep: HealthSleepEntry) async throws -> HealthSleepEntry {
+        try await sendJSON(sleep, method: "PUT", path: "health/sleep", responseType: HealthSleepEntry.self)
+    }
+
     func updateNudgeSettings(_ request: NudgeSettingsRequest) async throws {
         _ = try await sendJSON(request, method: "PUT", path: "nudge/settings", responseType: NudgeAPIResponse.self)
     }
@@ -77,9 +103,11 @@ actor TrackerAPIClient {
         _ = try await sendJSON(request, method: "POST", path: "nudge/live-activity-devices", responseType: NudgeAPIResponse.self)
     }
 
+#if os(iOS)
     func startMorningLiveActivity(_ request: MorningLiveActivityRequest) async throws {
         _ = try await sendJSON(request, method: "POST", path: "nudge/morning-live-activity", responseType: NudgeAPIResponse.self)
     }
+#endif
 
     func sendNudgeCommand(_ request: NudgeCommandRequest) async throws {
         _ = try await sendJSON(request, method: "POST", path: "nudge/command", responseType: NudgeAPIResponse.self)
@@ -121,7 +149,12 @@ actor TrackerAPIClient {
         }
         var request = request
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let token = settings.apiToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = (tokenOverride ?? (allowsKeychainInteraction ? settings.apiToken
+            : (KeychainStore.shared.token(allowInteraction: false) ?? "")))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !allowsKeychainInteraction && token.isEmpty {
+            throw APIError.httpStatus(401, "Open Tracker Dashboard to reconnect this widget.")
+        }
         if !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
@@ -139,7 +172,7 @@ actor TrackerAPIClient {
 
     private func baseURL() throws -> URL {
         if usesTestData { return URL(string: "https://local-test.invalid")! }
-        guard let url = URL(string: settings.apiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+        guard let url = URL(string: (baseURLOverride ?? settings.apiBaseURL).trimmingCharacters(in: .whitespacesAndNewlines)),
               ["http", "https"].contains(url.scheme?.lowercased()) else {
             throw APIError.invalidURL
         }

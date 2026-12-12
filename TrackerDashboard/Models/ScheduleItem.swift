@@ -26,6 +26,7 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     var importedAt: String?
     /// Stable across daily rollover copies and separate work intervals.
     var taskId: String? = nil
+    var readingProgress: ReadingProgress? = nil
 
     enum CodingKeys: String, CodingKey {
         case id = "rowId"
@@ -49,7 +50,17 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
         case sourceId
         case importedAt
         case taskId
+        case readingProgress
     }
+}
+
+struct ReadingProgress: Codable, Equatable {
+    var loggedBeforeDateMinutes: Int
+    var loggedOnDateMinutes: Int
+    var calculatedAt: String
+    var liveRowId: String?
+    var liveDate: String?
+    var liveStart: String?
 }
 
 struct TaskSuggestion: Codable, Identifiable, Equatable {
@@ -65,6 +76,54 @@ struct TaskSuggestion: Codable, Identifiable, Equatable {
 }
 
 extension ScheduleItem {
+    /// The editable estimate remains the full book. Displays use today's reading budget.
+    var sessionEstimateMinutes: Int? {
+        guard readingProgress != nil, let estimateMinutes else { return estimateMinutes }
+        return min(60, max(0, estimateMinutes - (readingProgress?.loggedBeforeDateMinutes ?? 0)))
+    }
+
+    private func readingTimestamp(_ value: String) -> Date? {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return parser.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+    }
+
+    private func liveReadingMinutes(at now: Date) -> Int {
+        guard let progress = readingProgress, let liveDate = progress.liveDate,
+              let calculatedAt = readingTimestamp(progress.calculatedAt),
+              liveDate == Date.trackerDateFormatter.string(from: now), liveDate <= date else { return 0 }
+        var end = now
+        if progress.liveRowId == id {
+            // An optimistic pause/finish caps the live baseline until the next response.
+            if let stopped = dateTime(from: stop) { end = min(end, stopped) }
+            else if status != .inProgress || start != progress.liveStart { return 0 }
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        let nextDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: calculatedAt)) ?? now
+        end = min(end, nextDay)
+        return max(0, Int(floor(end.timeIntervalSince(calculatedAt) / 60)))
+    }
+
+    func remainingEstimateMinutes(at now: Date) -> Int {
+        if let progress = readingProgress, let full = estimateMinutes {
+            let live = liveReadingMinutes(at: now)
+            let before = progress.loggedBeforeDateMinutes + (progress.liveDate.map { $0 < date } == true ? live : 0)
+            let today = progress.loggedOnDateMinutes + (progress.liveDate == date ? live : 0)
+            return max(0, min(60, max(0, full - before)) - today)
+        }
+        let estimate = max(0, estimateMinutes ?? 0)
+        guard status == .inProgress,
+              let startedAt = dateTime(from: start)
+        else {
+            return estimate
+        }
+
+        // Paused tasks retain their progress; overruns never consume another task's estimate.
+        let elapsedUntil = min(dateTime(from: stop) ?? now, now)
+        let elapsedMinutes = max(0, elapsedUntil.timeIntervalSince(startedAt) / 60).rounded()
+        return estimate - Int(min(Double(estimate), elapsedMinutes))
+    }
+
     var isOpenDisplayTask: Bool {
         !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && status != .done

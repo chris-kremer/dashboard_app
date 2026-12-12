@@ -104,7 +104,7 @@ struct TaskListWidgetView: View {
     private func startStopButton(for task: ScheduleItem) -> some View {
         if task.start != nil && task.stop == nil {
             Button(intent: StopTaskIntent(rowId: task.id)) {
-                Image(systemName: "pause.fill")
+                Image(systemName: "stop.fill")
             }
             .foregroundStyle(.blue)
         } else {
@@ -122,14 +122,14 @@ struct TaskListWidgetView: View {
     }
 
     private func progressState(for task: ScheduleItem) -> (greenFraction: Double, yellowFraction: Double, orangeFraction: Double, redFraction: Double)? {
-        guard let estimate = task.estimateMinutes,
+        guard let estimate = task.sessionEstimateMinutes,
               estimate > 0,
               let startedAt = task.dateTime(from: task.start)
         else {
             return nil
         }
         let effectiveNow = task.dateTime(from: task.stop) ?? entry.date
-        let ratio = max(0, effectiveNow.timeIntervalSince(startedAt) / 60) / Double(estimate)
+        let ratio = (task.readingProgress == nil ? max(0, effectiveNow.timeIntervalSince(startedAt) / 60) : Double(max(0, estimate - task.remainingEstimateMinutes(at: entry.date)))) / Double(estimate)
         return (
             phaseFraction(ratio),
             phaseFraction(ratio - 1),

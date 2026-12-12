@@ -3,6 +3,7 @@ import SwiftUI
 import ActivityKit
 import UIKit
 import UserNotifications
+import WidgetKit
 #endif
 
 @main
@@ -12,6 +13,7 @@ struct TrackerDashboardApp: App {
 #endif
     @State private var syncController = SyncController.shared
     @State private var mediaSyncController = MediaSyncController.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         SleepReminderScheduler.requestAuthorization()
@@ -30,12 +32,32 @@ struct TrackerDashboardApp: App {
                 .environment(mediaSyncController)
                 .task {
 #if os(iOS)
-                    await syncController.refreshHealthSleep()
                     NudgeNotifications.registerForRemoteNotifications()
                     await NudgeNotifications.syncRegistrationAndSettings()
 #endif
-                    await syncController.refresh()
+                }
+                .task(id: scenePhase) {
+                    guard scenePhase == .active else { return }
+                    await syncController.refreshIfNeeded(force: true)
+                    guard !Task.isCancelled else { return }
                     await mediaSyncController.refresh()
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(for: .seconds(syncController.automaticRefreshDelay())) }
+                        catch { return }
+                        guard scenePhase == .active, !Task.isCancelled else { return }
+                        if await syncController.refreshIfNeeded() {
+                            guard !Task.isCancelled else { return }
+                            await mediaSyncController.refresh()
+                        }
+                    }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active {
+                        syncController.scheduleBackgroundRefresh()
+#if os(iOS)
+                        WidgetCenter.shared.reloadAllTimelines()
+#endif
+                    }
                 }
         }
     }

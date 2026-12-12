@@ -55,19 +55,26 @@ final class HealthKitSleepStore {
         let predicate = HKQuery.predicateForSamples(withStart: queryStart, end: dayEnd, options: [.strictEndDate])
         let samples = try await samples(type: sleepType, predicate: predicate)
 
-        let phases = samples
+        let candidates = samples
             .compactMap { sample -> HealthSleepPhaseInterval? in
                 guard sample.endDate > sample.startDate,
                       let phase = Self.phase(for: sample)
                 else { return nil }
+                // Match TrackerJSON's second precision so sub-second Health
+                // timestamps don't cause a new upload on every refresh.
+                let start = Date(timeIntervalSince1970: floor(sample.startDate.timeIntervalSince1970))
+                let end = Date(timeIntervalSince1970: floor(sample.endDate.timeIntervalSince1970))
+                guard end > start else { return nil }
                 return HealthSleepPhaseInterval(
                     id: sample.uuid.uuidString,
                     phase: phase,
-                    start: sample.startDate,
-                    end: sample.endDate
+                    start: start,
+                    end: end
                 )
             }
-            .sorted { $0.start < $1.start }
+            .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+
+        let phases = HealthSleepEntry.phasesForDay(candidates, startingAt: dayStart)
 
         let intervals = phases
             .filter { $0.phase.isAsleep }
@@ -126,7 +133,7 @@ final class HealthKitSleepStore {
             }
             if interval.start <= last.end {
                 result[result.count - 1] = HealthSleepInterval(
-                    id: "\(last.id)+\(interval.id)",
+                    id: last.id,
                     start: last.start,
                     end: max(last.end, interval.end)
                 )

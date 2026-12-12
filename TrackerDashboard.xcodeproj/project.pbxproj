@@ -1049,6 +1049,8 @@
 				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.widgets;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = com.chriskremer.TrackerDashboard.mac.widgets;
+				REGISTER_APP_GROUPS = YES;
+				"CURRENT_PROJECT_VERSION[sdk=macosx*]" = 36;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=watch*]" = com.chriskremer.TrackerDashboard.watchkitapp.widgets;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1082,6 +1084,8 @@
 				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.widgets;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = com.chriskremer.TrackerDashboard.mac.widgets;
+				REGISTER_APP_GROUPS = YES;
+				"CURRENT_PROJECT_VERSION[sdk=macosx*]" = 36;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=watch*]" = com.chriskremer.TrackerDashboard.watchkitapp.widgets;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1100,7 +1104,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1113,6 +1117,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.mac;
+				REGISTER_APP_GROUPS = YES;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = APPL;
 				PRODUCT_NAME = "Tracker Dashboard";
 				SDKROOT = macosx;
@@ -1129,7 +1134,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1142,6 +1147,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.mac;
+				REGISTER_APP_GROUPS = YES;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = APPL;
 				PRODUCT_NAME = "Tracker Dashboard";
 				SDKROOT = macosx;

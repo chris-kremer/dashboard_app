@@ -11,6 +11,8 @@ Choose **Planner** in the Mac sidebar (⌘6) or iPhone dock. Use the date picker
 - Drag a block to move it. Tap to change the title, start or duration, or remove it. Adjacent blocks may share a boundary. Overlapping blocks sit side by side and the duration summary counts their shared minutes once.
 - Choose **Save plan** (⌘S on Mac). The signed-in app and test mode keep separate local files. Plans stay on the device that saved them. Drafts survive day and tab changes during the session. Save before quitting. After a save, further changes remain in the draft until you save again.
 
+Once you save a plan for today, open to-dos outside it show **Not in plan** in Today, the task list and Projects. Their titles and project names turn gray unless Increase Contrast is on. You can still start, edit and finish them as usual. Saving changes updates the labels. Saving an empty plan removes them.
+
 In **Timeline**, the Plan row shows saved blocks in gray with dotted borders. Select a block to inspect its time and choose **Edit plan** to return to that date. On future days, Timeline shows just the plan. From Planner, use the options menu to show the saved plan in Timeline.
 
 Planning never starts a timer, records a meal, changes Calendar, completes a task, fills a logging gap or awards Day Score points. Log actual activity as usual.

@@ -5,6 +5,7 @@ enum TrackerStyle {
     static let background = adaptive(0xF6F5F1, 0x151815)
     static let surface = adaptive(0xFFFFFF, 0x222722)
     static let ink = adaptive(0x25322E, 0xEDF1E9)
+    static let unplannedInk = adaptive(0x606966, 0xA8AFAC)
     static let accent = adaptive(0x08764F, 0x65E1AF)
     static let soft = adaptive(0xE0F2E9, 0x193B31)
     static let freeTime = adaptive(0xE4633D, 0xFF9276)

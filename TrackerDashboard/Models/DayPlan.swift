@@ -216,6 +216,16 @@ final class DayPlanBook {
     private let scope: String
     private var indexed = false
 
+    /// Only a saved, nonempty plan changes today's task list. Match rollover
+    /// rows by the same identity the Planner uses when filling its tray.
+    func isOutsideTodaysPlan(_ task: ScheduleItem, now: Date) -> Bool {
+        guard task.isOpenDisplayTask, task.date == Date.trackerDateFormatter.string(from: now) else { return false }
+        let saved = plan(for: task.date).saved
+        guard !saved.isEmpty else { return false }
+        let key = PlanBlock.taskKey(task)
+        return !saved.contains { $0.kind == .task && $0.sourceKey == key }
+    }
+
     /// Discover previously saved days once per connection, then reuse the in-memory
     /// book. Unsaved changes must never move or cancel a notification.
     func savedPlans(from today: String) -> [String: [PlanBlock]]? {

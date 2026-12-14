@@ -304,6 +304,50 @@ struct LocalTestStoreTests {
     }
 
     @MainActor
+    static func testTaskPlanMembership(directory: URL) throws {
+        let suite = "plan-membership-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let cache = SharedCache(directory: directory)
+        let book = DayPlanBook(cache: cache, settings: settings)
+        let day = "2026-10-29"
+        let now = Date.trackerDateFormatter.date(from: day)!.addingTimeInterval(3600)
+        let plan = book.plan(for: day)
+        let task = ScheduleItem(id: "1", rowNumber: 1, date: day, task: "Study", category: "Work",
+                                status: .open, taskId: "stable")
+        let rollover = ScheduleItem(id: "2", rowNumber: 2, date: day, task: "Study chapter 2", category: "Work",
+                                    status: .open, taskId: "stable")
+        var other = task
+        other.taskId = "other"
+        let block = PlanBlock.task(task, now: now)
+        check(!book.isOutsideTodaysPlan(other, now: now), "No cue without a plan")
+        plan.put(block)
+        check(!book.isOutsideTodaysPlan(other, now: now), "A draft cannot mute tasks")
+        try plan.save()
+        check(!book.isOutsideTodaysPlan(rollover, now: now) && book.isOutsideTodaysPlan(other, now: now),
+              "A planned task matches by stable identity, not title or row")
+        check(DayPlanBook(cache: cache, settings: settings).isOutsideTodaysPlan(other, now: now),
+              "Task list cues survive relaunch")
+        check(!book.isOutsideTodaysPlan(other, now: now.addingTimeInterval(86400)),
+              "Yesterday’s plan no longer affects the task list")
+        plan.remove(block.id)
+        plan.put(PlanBlock.task(other, now: now))
+        check(book.isOutsideTodaysPlan(other, now: now) && !book.isOutsideTodaysPlan(task, now: now),
+              "Draft edits leave the saved cues intact")
+        try plan.save()
+        check(!book.isOutsideTodaysPlan(other, now: now) && book.isOutsideTodaysPlan(task, now: now),
+              "Saving switches the emphasis to the new selection")
+        for entry in plan.blocks { plan.remove(entry.id) }
+        try plan.save()
+        check(!book.isOutsideTodaysPlan(task, now: now), "Clearing a plan restores the normal list")
+        plan.put(PlanBlock(kind: .calendar, title: task.task, start: 540, duration: 30, sourceKey: block.sourceKey))
+        try plan.save()
+        check(book.isOutsideTodaysPlan(task, now: now), "Calendar blocks do not count as planned tasks")
+        print("Saved-plan task list membership and day rollover checks passed")
+    }
+
+    @MainActor
     static func testPlanReminders(directory: URL) throws {
         let suite = "plan-alerts-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -771,6 +815,7 @@ struct LocalTestStoreTests {
         try testPlanAutoFill(directory: directory)
         testDayProjection()
         try testPlanningInvitation(directory: directory)
+        try testTaskPlanMembership(directory: directory.appendingPathComponent("plan-membership"))
         try testPlanReminders(directory: directory.appendingPathComponent("plan-alerts"))
         let store = LocalTestStore(directory: directory)
         let configuration = URLSessionConfiguration.ephemeral

@@ -54,24 +54,7 @@ struct TaskRowView: View {
     private func content(now: Date) -> some View {
         HStack(alignment: .center, spacing: 4) {
             Button { editing = true } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(task.task)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(TrackerStyle.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(metadata(now: now))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !compact, let path = sync.projectCatalog.path(for: task) {
-                        Text(path)
-                            .font(.caption2)
-                            .foregroundStyle(TrackerStyle.accent)
-                            .lineLimit(2)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+                TaskRowDetails(task: task, metadata: metadata(now: now), compact: compact, now: now)
             }
             .buttonStyle(.plain)
             .accessibilityHint("Edit task, notes and scheduling")

@@ -11,6 +11,38 @@ extension View {
     }
 }
 
+struct TaskRowDetails: View {
+    @Environment(SyncController.self) private var sync
+    @Environment(\.colorSchemeContrast) private var contrast
+    let task: ScheduleItem
+    let metadata: String
+    let compact: Bool
+    let now: Date
+
+    var body: some View {
+        let outsidePlan = sync.plans.isOutsideTodaysPlan(task, now: now)
+        let muted = outsidePlan && contrast != .increased
+        VStack(alignment: .leading, spacing: 5) {
+            Text(task.task)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(muted ? TrackerStyle.unplannedInk : TrackerStyle.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(outsidePlan ? (metadata.isEmpty ? "Not in plan" : "Not in plan · " + metadata) : metadata)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if !compact, let path = sync.projectCatalog.path(for: task) {
+                Text(path)
+                    .font(.caption2)
+                    .foregroundStyle(muted ? TrackerStyle.unplannedInk : TrackerStyle.accent)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
 /// Keep presentations attached to the menu, not to its transient buttons.
 struct ReadingMenu<Actions: View>: View {
     @Environment(SyncController.self) private var sync

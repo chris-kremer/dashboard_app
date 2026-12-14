@@ -98,7 +98,9 @@ private struct DayScoreDetails: View {
                     factor("Logged time", "clock.fill", score.loggedPoints, DayScore.loggedLimit, TrackerStyle.accent,
                            "\(score.loggedPercent)% of elapsed time logged. Overlaps count once.")
                     factor("Priority tasks", "flag.fill", score.taskPoints, DayScore.taskLimit, TrackerStyle.life,
-                           "\(score.priorityCount) finished. Earn 10 points each for the first three tasks rated 8–10 or with adjusted priority 10+.")
+                           score.totalPriority > 0
+                           ? "\(score.completedPriority) of \(score.totalPriority) adjusted priority points completed. Your share earns up to 30 points."
+                           : "No adjusted priority points for this day.")
                     factor("Workout", "figure.run", score.workoutPoints, DayScore.workoutLimit, TrackerStyle.freeTime,
                            score.workedOut ? "Workout recorded. One session earns all 15 points." :
                            "Finish or log a workout under Sports or Fitness, or import one from Apple Health.")

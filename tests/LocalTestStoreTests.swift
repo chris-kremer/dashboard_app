@@ -1034,18 +1034,45 @@ struct LocalTestStoreTests {
         check(result().total == 16 && result().enteredSleep == nil, "No sleep score uses 80 out of 100")
         check(result(0).total == 0 && result(101).total == 16 && result(-1).total == 16, "Zero is a real score and invalid values fall back")
         let task = ScheduleItem(id: "a", rowNumber: 1, date: date, task: "Study", category: "Learning",
-                                priority: 8, start: "06:00", stop: "12:00", status: .done, taskId: "stable")
+                                priority: 1, adjustedPriority: 3, start: "06:00", stop: "12:00", status: .done, taskId: "stable")
         var copy = ScheduleItem(id: "b", rowNumber: 2, date: date, task: "Study", category: "Learning",
-                                adjustedPriority: 10, start: "07:00", stop: "09:00", status: .done, taskId: "stable")
+                                priority: 10, adjustedPriority: 3, start: "07:00", stop: "09:00", status: .inProgress, taskId: "stable")
         rows = [task, copy]
-        check(result().loggedPercent == 50 && result().loggedPoints == 18 && result().taskPoints == 10,
+        check(result().loggedPercent == 50 && result().loggedPoints == 18 && result().taskPoints == 30
+              && result().completedPriority == 3 && result().totalPriority == 3,
               "Overlapping intervals count once and rollover copies share a completion")
         copy.taskId = "second"
         rows = [task, copy]
-        check(result().taskPoints == 20, "User priority and adjusted priority both qualify")
+        check(result().taskPoints == 15, "Equal adjusted priorities earn half even with different raw priorities")
+        copy.adjustedPriority = 9
+        copy.status = .open
+        copy.start = nil
+        copy.stop = nil
+        rows = [task, copy]
+        check(result().completedPriority == 3 && result().totalPriority == 12 && result().taskPoints == 8,
+              "Three of twelve adjusted priority points rounds 7.5 up to 8")
         now = day.addingTimeInterval(86400)
-        check(result().loggedPercent == 25, "Past dates use the whole day")
+        check(result().loggedPercent == 25 && result().taskPoints == 8, "Historical scoring uses that day's tasks and a full day")
         now = noon
+        copy.adjustedPriority = 10
+        rows = [task, copy]
+        check(result().taskPoints == 7, "Three of thirteen rounds to seven")
+        copy.status = .done
+        copy.stop = "12:30"
+        rows = [task, copy]
+        check(result().taskPoints == 7, "Future stops do not earn completion points early")
+        copy.stop = nil
+        rows = [task, copy]
+        check(result().taskPoints == 30, "All adjusted priority completed earns the full thirty")
+        for weight: Int? in [nil, 0, -1] {
+            copy.adjustedPriority = weight
+            rows = [copy]
+            check(result().taskPoints == 0 && result().totalPriority == 0, "No positive adjusted priority earns zero despite raw priority")
+        }
+        copy.adjustedPriority = 10
+        copy.status = .cancelled
+        rows = [task, copy]
+        check(result().totalPriority == 3 && result().taskPoints == 30, "Cancelled tasks are excluded from both sums")
         copy.category = "Sports"
         for state in [TaskStatus.open, .cancelled, .inProgress] {
             copy.status = state
@@ -1054,7 +1081,7 @@ struct LocalTestStoreTests {
         }
         copy.status = .logged
         rows = [copy]
-        check(result().workoutPoints == 15 && result().taskPoints == 0, "A manually logged workout counts")
+        check(result().workoutPoints == 15 && result().totalPriority == 0, "A manually logged workout only counts for exercise")
         copy.category = "Other"
         copy.source = "healthkit-workout"
         rows = [copy, copy]
@@ -1342,6 +1369,9 @@ struct LocalTestStoreTests {
                                         healthSleep: nil, manualSleep: nil, now: now)
         check(data.dayScore(localSleepScore: nil) == DayScore(coverage: today, sleepScore: nil),
               "Day Score widget matches Today with default sleep and overlapping work")
+        let widgetScore = data.dayScore(localSleepScore: nil)
+        check(widgetScore.completedPriority == 1 && widgetScore.totalPriority == 21 && widgetScore.taskPoints == 1,
+              "Widget counts only the selected day, deduplicates tasks and rounds 30/21 down to one")
         check(data.open.count == 5 && data.running.map(\.task) == ["Current"], "Widget dashboard deduplicates today's work and excludes stale/future running tasks")
         check(data.ready.first?.task == "Long" && !data.ready.contains { ["Current", "Later", "Tomorrow", "Stale running row"].contains($0.task) }, "Next-task choices respect priority, snoozes, running state and scheduled date")
         check(data.quickWins.map(\.task) == ["Small"] && data.deepWork.map(\.task) == ["Long"], "Quick/deep choices use remaining time and never treat unknown estimates as quick wins")

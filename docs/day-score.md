@@ -8,18 +8,24 @@ that day blank until data is available.
 | Factor | Maximum | How points are earned |
 | --- | ---: | --- |
 | Logged time | 35 | Multiply 35 by the fraction logged since midnight. Past dates use the whole day. Overlapping intervals count once. |
-| Priority tasks | 30 | Each distinct finished task with priority 8–10 or adjusted priority 10+ earns 10 points. The first three count. |
+| Priority tasks | 30 | Multiply 30 by the share of the day’s adjusted priority points completed, then round to the nearest whole point. |
 | Sleep | 20 | Divide the Apple Sleep Score by five. A missing score uses 80 and contributes 16 points. Zero is valid. |
 | Workout | 15 | One finished or logged workout earns the full bonus. Extra sessions and multiple HealthKit segments add no extra bonus. |
 
-Each part rounds to whole points before adding. A day with 80% coverage, two
-qualifying completions, a sleep score of 90 and a workout earns 81 points.
+Each part rounds to whole points before adding. A day with 80% coverage,
+12 of 18 adjusted priority points completed, a sleep score of 90 and a
+workout earns 81 points.
+
+Open, running, paused and finished tasks for that date contribute to the
+total. Only finished tasks earn points. Cancelled tasks and activity logs
+are excluded. Missing or nonpositive adjusted priority contributes zero.
+If the day has no adjusted priority points, the task score is zero.
+Rows sharing a task ID count once, using their highest adjusted priority
+and any completed interval. Without a task ID, Tracker uses the row ID.
 
 The workout bonus recognizes HealthKit workouts and activities in Sports,
 Sport, Workout, Workouts, Exercise, Fitness, Gym or Training. A finished
-high-priority workout task can earn both bonuses. Open and cancelled items
-earn neither bonus. Task identity uses the stable task ID when present and
-otherwise the row ID. Free-time tasks are excluded from priority points.
+workout task can earn both bonuses.
 
 ## Apple Sleep Score
 

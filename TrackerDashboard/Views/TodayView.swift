@@ -59,11 +59,6 @@ struct TodayView: View {
         }
             .sorted { ($0.stop == nil ? 0 : 1, $0.start ?? "") < ($1.stop == nil ? 0 : 1, $1.start ?? "") }
     }
-    private var upcoming: [ScheduleItem] {
-        let currentIDs = Set(currentTasks.map(\.id))
-        return sync.snapshot.todayOpenTasks.filter { !currentIDs.contains($0.id) }
-    }
-
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -125,9 +120,19 @@ struct TodayView: View {
         }
     }
 
-    @ViewBuilder
     private var upNextPanel: some View {
-        let tasks = upcoming
+        SwiftUI.TimelineView(.everyMinute) { context in
+            upNext(at: context.date)
+        }
+    }
+
+    @ViewBuilder
+    private func upNext(at now: Date) -> some View {
+        let plan = sync.plans.taskPlan(at: now)
+        let currentIDs = Set(currentTasks.map(\.id))
+        let tasks = plan.ordered(sync.snapshot.todayOpenTasks.filter {
+            !currentIDs.contains($0.id) && !$0.isSnoozed(at: now)
+        }, at: now)
         if !tasks.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -137,12 +142,12 @@ struct TodayView: View {
                 }
                 if expanded && tasks.count > 3 {
                     ScrollView {
-                        taskRows(tasks)
+                        taskRows(tasks, plan: plan, now: now)
                     }
                     .frame(height: min(390, CGFloat(tasks.count) * 84))
                     .scrollIndicators(.visible)
                 } else {
-                    taskRows(Array(tasks.prefix(3)))
+                    taskRows(Array(tasks.prefix(3)), plan: plan, now: now)
                 }
                 if tasks.count > 3 {
                     Button {
@@ -165,10 +170,10 @@ struct TodayView: View {
         }
     }
 
-    private func taskRows(_ tasks: [ScheduleItem]) -> some View {
+    private func taskRows(_ tasks: [ScheduleItem], plan: SavedTaskPlan, now: Date) -> some View {
         LazyVStack(spacing: 6) {
             ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
-                TaskRowView(task: task, rank: index + 1, compact: true)
+                TaskRowView(task: task, rank: index + 1, compact: true, planLabel: plan.label(for: task, at: now))
                 if index + 1 < tasks.count { Divider() }
             }
         }

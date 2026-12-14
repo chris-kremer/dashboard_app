@@ -107,7 +107,6 @@ private struct ProjectSummaryCard: View {
     var project: TrackerProject?
     private var today: String { Date.trackerDateFormatter.string(from: Date()) }
     private var tasks: [ScheduleItem] { sync.projectCatalog.activeTasks(projectId: project?.id, on: today) }
-    private var next: ScheduleItem? { sync.projectCatalog.nextTask(projectId: project?.id, on: today) }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             NavigationLink {
@@ -140,27 +139,32 @@ private struct ProjectSummaryCard: View {
                         .padding(.top, 9)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
-            if let next {
-                // The project is the container; the actionable task is visibly
-                // nested inside it, not a second competing card heading.
-                VStack(alignment: .leading, spacing: 0) {
-                    Label(nextTaskLabel(next), systemImage: "arrow.turn.down.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(TrackerStyle.accent)
-                        .padding(.horizontal, 4)
-                    if let id = sync.projectCatalog.membership(for: next)?.groupId {
-                        Label(sync.projectCatalog.ancestors(of: id).map(\.name).joined(separator: " › "), systemImage: "folder.fill")
-                            .font(.caption).foregroundStyle(.secondary).padding(.top, 6)
+            SwiftUI.TimelineView(.everyMinute) { context in
+                let now = context.date
+                let plan = sync.plans.taskPlan(at: now)
+                let available = tasks.filter { $0.date == today && !$0.isSnoozed(at: now) }
+                if let next = plan.ordered(available, at: now).first {
+                    // The project is the container; the actionable task is visibly
+                    // nested inside it, not a second competing card heading.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Label(nextTaskLabel(next), systemImage: "arrow.turn.down.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(TrackerStyle.accent)
+                            .padding(.horizontal, 4)
+                        if let id = sync.projectCatalog.membership(for: next)?.groupId {
+                            Label(sync.projectCatalog.ancestors(of: id).map(\.name).joined(separator: " › "), systemImage: "folder.fill")
+                                .font(.caption).foregroundStyle(.secondary).padding(.top, 6)
+                        }
+                        TaskRowView(task: next, compact: true, planLabel: plan.label(for: next, at: now))
                     }
-                    TaskRowView(task: next, compact: true)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 10)
+                    .padding(.bottom, 2)
+                    .background(TrackerStyle.background, in: RoundedRectangle(cornerRadius: 14))
+                } else {
+                    Text(tasks.first.map { "Next task \($0.date)" } ?? "No actionable tasks")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 10)
-                .padding(.top, 10)
-                .padding(.bottom, 2)
-                .background(TrackerStyle.background, in: RoundedRectangle(cornerRadius: 14))
-            } else {
-                Text(tasks.first.map { "Next task \($0.date)" } ?? "No actionable tasks")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             if let project, !project.closed {
                 let missing = sync.projectCatalog.missingTasks(projectId: project.id, on: today)

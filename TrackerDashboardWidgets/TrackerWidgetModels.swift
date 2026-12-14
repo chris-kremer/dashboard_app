@@ -5,6 +5,7 @@ import OSLog
 struct TrackerWidgetEntry: TimelineEntry {
     let date: Date
     let snapshot: TrackerSnapshot
+    var plan = SavedTaskPlan()
 }
 
 struct WidgetTaskCompletion {
@@ -124,13 +125,19 @@ struct TrackerWidgetProvider: TimelineProvider {
         Task {
             let snapshot = await WidgetSnapshotLoader.shared.loadSnapshot()
             let now = Date()
-            let entry = TrackerWidgetEntry(date: now, snapshot: snapshot)
+            let compact = WidgetDashboardData.timelineSnapshot(snapshot)
+            let plan = SavedTaskPlan.shared(at: now)
+            let entries = ([now] + Array(plan.transitions(after: now).prefix(24))).map {
+                TrackerWidgetEntry(date: $0, snapshot: compact, plan: plan)
+            }
             let interval = min(300, snapshot.refreshInterval(configuredMinutes: AppSettings.shared.refreshIntervalMinutes, now: now))
-            completion(Timeline(entries: [entry], policy: .after(now.addingTimeInterval(interval))))
+            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(interval))))
         }
     }
 
     private func entry() -> TrackerWidgetEntry {
-        TrackerWidgetEntry(date: Date(), snapshot: SharedCache.shared.loadSnapshot() ?? .empty)
+        let now = Date()
+        return TrackerWidgetEntry(date: now, snapshot: SharedCache.shared.loadSnapshot() ?? .empty,
+                                  plan: SavedTaskPlan.shared(at: now))
     }
 }

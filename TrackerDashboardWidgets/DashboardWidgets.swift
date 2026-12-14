@@ -26,8 +26,8 @@ enum DashboardWidgetOption: String, CaseIterable {
         switch self {
         case .dayScore: "See your score out of 100 and how logging, priority tasks, sleep and exercise contribute."
         case .focusNow: "Your running or paused task, elapsed time, and pause/resume/finish controls."
-        case .upNext: "Choose from today's highest-priority tasks and start one directly."
-        case .quickWins: "Small tasks with up to 15 estimated minutes left, shortest first."
+        case .upNext: "Start the next task in your plan or choose by priority."
+        case .quickWins: "Tasks with up to 15 minutes left, with planned work first."
         case .deepWork: "Ready tasks with at least 30 estimated minutes left for a longer focus session."
         case .dailyBrief: "A dashboard of current work, your next task, progress, and time left."
         case .timeLeft: "Today's remaining workload, running tasks, and estimates at a glance."
@@ -89,11 +89,12 @@ struct DashboardWidgetEntry: TimelineEntry {
     var healthSleep: HealthSleepEntry? = nil
     var media: MediaSnapshot = .empty
     var localSleepScore: Int? = nil
+    var plan = SavedTaskPlan()
     var isSample = false
 
     var data: WidgetDashboardData? {
         guard let snapshot, snapshot.date == Date.trackerDateFormatter.string(from: date) else { return nil }
-        return WidgetDashboardData(snapshot: snapshot, now: date, healthSleep: healthSleep, media: media)
+        return WidgetDashboardData(snapshot: snapshot, now: date, healthSleep: healthSleep, media: media, plan: plan)
     }
 
     static func sample(at date: Date = Date()) -> Self {
@@ -141,11 +142,13 @@ struct DashboardWidgetProvider: TimelineProvider {
     private func load(family: WidgetFamily) async -> [DashboardWidgetEntry] {
         let snapshot = await WidgetSnapshotLoader.shared.loadAvailableSnapshot().map(WidgetDashboardData.timelineSnapshot)
         let now = Date(), sleep = SharedCache.shared.loadHealthSleep(), media = SharedCache.shared.loadMediaSnapshot()
+        let usesPlan = [DashboardWidgetOption.focusNow, .upNext, .quickWins, .deepWork, .dailyBrief].contains(option)
+        let plan = usesPlan && snapshot != nil ? SavedTaskPlan.shared(at: now) : SavedTaskPlan()
         let showsScore = option == .dayScore || option == .dailyBrief || option.showsScoreBadge(in: family)
         let score = showsScore ? snapshot.flatMap { SharedCache.shared.loadSleepScores()[$0.date] } : nil
         return WidgetDashboardData.entryDates(snapshot: snapshot, now: now,
-            horizonMinutes: option == .categoryMix ? 120 : 30, showsScore: showsScore).map {
-            DashboardWidgetEntry(date: $0, snapshot: snapshot, healthSleep: sleep, media: media, localSleepScore: score)
+            horizonMinutes: option == .categoryMix ? 120 : 30, showsScore: showsScore, plan: plan).map {
+            DashboardWidgetEntry(date: $0, snapshot: snapshot, healthSleep: sleep, media: media, localSleepScore: score, plan: plan)
         }
     }
 }
@@ -278,8 +281,8 @@ struct DashboardWidgetContent: View {
                 switch option {
                 case .dayScore: scoreSummary(data.dayScore(localSleepScore: entry.localSleepScore))
                 case .focusNow: focus(data)
-                case .upNext: choices(data.ready, empty: "Nothing ready right now", subtitle: "Highest priority first", data: data)
-                case .quickWins: choices(data.quickWins, empty: "No quick wins today", subtitle: "Up to 15 min · shortest first", data: data)
+                case .upNext: choices(data.ready, empty: "Nothing ready right now", subtitle: data.plan.hasTasks ? "Planned tasks first" : "Highest priority first", data: data)
+                case .quickWins: choices(data.quickWins, empty: "No quick wins today", subtitle: data.plan.hasTasks ? "Up to 15 min · planned first" : "Up to 15 min · shortest first", data: data)
                 case .deepWork: choices(data.deepWork, empty: "No longer tasks ready", subtitle: "30+ minutes of focus", data: data)
                 case .dailyBrief: brief(data)
                 case .timeLeft: workload(data)
@@ -601,7 +604,9 @@ struct DashboardWidgetContent: View {
             VStack(alignment: .leading, spacing: 3) {
                 if let eyebrow { Text(eyebrow).font(.system(size: 8, weight: .bold)).foregroundStyle(accent) }
                 Text(task.task).font(.system(size: large ? 15 : 14, weight: .semibold)).lineLimit(large ? 2 : 1)
-                Text("\(task.category.isEmpty ? "Personal" : task.category) · P\(task.priority ?? 0) · \(estimateLabel(task, data: data))")
+                let details = data.plan.label(for: task, at: data.now)
+                    ?? "\(task.category.isEmpty ? "Personal" : task.category) · P\(task.priority ?? 0)"
+                Text("\(details) · \(estimateLabel(task, data: data))")
                     .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }.frame(maxWidth: .infinity, alignment: .leading)
             WidgetTaskControls(task: task, now: data.now, finish: false, size: large ? 36 : 32)

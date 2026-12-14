@@ -41,7 +41,7 @@ struct LockScreenStatusWidgetView: View {
     private var completion: WidgetTaskCompletion { WidgetTaskCompletion(snapshot: entry.snapshot, now: entry.date) }
 
     private var topTask: ScheduleItem? {
-        entry.snapshot.todayOpenTasks.first
+        WidgetDashboardData(snapshot: entry.snapshot, now: entry.date, plan: entry.plan).suggestedTask
     }
 
     var body: some View {

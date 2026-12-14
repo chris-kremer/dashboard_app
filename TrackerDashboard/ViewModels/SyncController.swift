@@ -1057,6 +1057,15 @@ final class SyncController {
         if resumed { postSaveConfirmation("Session resumed") }
     }
 
+    func refreshPlanSuggestions() {
+#if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+#endif
+#if os(iOS)
+        Task { await TaskLiveActivityCoordinator.shared.syncFromCache() }
+#endif
+    }
+
     private func reloadWidgets() {
         scheduleBackgroundRefresh()
 #if canImport(WidgetKit)

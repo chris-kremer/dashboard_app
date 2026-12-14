@@ -416,6 +416,7 @@ struct PlannerBoard: View {
     private func save() {
         do {
             try plan.save()
+            sync.refreshPlanSuggestions()
             PlanReminders.shared.refresh(sync)
             NotificationCenter.default.post(name: .entrySaved, object: nil, userInfo: ["message": "Plan saved on this device"])
         } catch { issue = "Couldn’t save your plan. Your edits are still here. \(error.localizedDescription)" }

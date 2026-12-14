@@ -13,6 +13,10 @@ Choose **Planner** in the Mac sidebar (⌘6) or iPhone dock. Use the date picker
 
 Once you save a plan for today, open to-dos outside it show **Not in plan** in Today, the task list and Projects. Their titles and project names turn gray unless Increase Contrast is on. You can still start, edit and finish them as usual. Saving changes updates the labels. Saving an empty plan removes them.
 
+**Up next** follows the saved plan. A task in its scheduled slot comes first, then upcoming tasks in time order, then unfinished earlier tasks. The most recently missed block comes first among earlier tasks. Other available tasks follow in priority order. Snoozed tasks wait until their snooze ends.
+
+Project cards use this order within each project. Task widgets and iPhone Live Activity suggestions use the plan on the same device. Quick Wins and Deep Work keep their duration limits. Starting something outside the plan keeps your running timer accessible. Saving or clearing a plan asks the system to refresh the widgets. Tracker also prepares widget updates at task boundaries so the order can advance without a network request.
+
 In **Timeline**, the Plan row shows saved blocks in gray with dotted borders. Select a block to inspect its time and choose **Edit plan** to return to that date. On future days, Timeline shows just the plan. From Planner, use the options menu to show the saved plan in Timeline.
 
 Planning never starts a timer, records a meal, changes Calendar, completes a task, fills a logging gap or awards Day Score points. Log actual activity as usual.

@@ -14,11 +14,14 @@ struct WidgetDashboardData {
     let dailyRows: [ScheduleItem]
     let healthSleep: HealthSleepEntry?
     let media: MediaSnapshot
+    let plan: SavedTaskPlan
 
-    init(snapshot: TrackerSnapshot, now: Date, healthSleep: HealthSleepEntry? = nil, media: MediaSnapshot = .empty) {
+    init(snapshot: TrackerSnapshot, now: Date, healthSleep: HealthSleepEntry? = nil, media: MediaSnapshot = .empty,
+         plan: SavedTaskPlan = SavedTaskPlan()) {
         self.snapshot = snapshot
         self.now = now
         self.media = media
+        self.plan = plan
         let local = healthSleep?.date == snapshot.date ? healthSleep : nil
         let cloud = snapshot.healthSleep?.date == snapshot.date ? snapshot.healthSleep : nil
         self.healthSleep = [local, cloud].compactMap { $0 }.max { $0.syncedAt < $1.syncedAt }
@@ -33,18 +36,32 @@ struct WidgetDashboardData {
         return open.filter { $0.status == .inProgress && $0.stop == nil && ($0.dateTime(from: $0.start) ?? .distantFuture) <= now }
     }
     var paused: [ScheduleItem] { open.filter { $0.status == .inProgress && $0.start != nil && $0.stop != nil } }
-    var ready: [ScheduleItem] {
+    private var available: [ScheduleItem] {
         let active = Set(running.map(\.id))
-        return open.filter {
-            !active.contains($0.id) && ($0.delay.flatMap { ISO8601DateFormatter.tracker.date(from: $0) } ?? .distantPast) <= now
-        }
+        return open.filter { !active.contains($0.id) && !$0.isSnoozed(at: now) }
     }
+    var ready: [ScheduleItem] { plan.ordered(available, at: now) }
     var quickWins: [ScheduleItem] {
-        ready.filter { (1...15).contains($0.remainingEstimateMinutes(at: now)) }.sorted {
+        let short = available.filter { (1...15).contains($0.remainingEstimateMinutes(at: now)) }.sorted {
             let a = $0.remainingEstimateMinutes(at: now), b = $1.remainingEstimateMinutes(at: now)
             return a == b ? ProjectCatalog.priorityOrder($0, $1) : a < b
         }
+        return plan.ordered(short, at: now)
     }
+
+    /// Keep a running timer reachable, even when it was started outside the plan.
+    var suggestedTask: ScheduleItem? {
+        guard plan.hasTasks else { return snapshot.todayOpenTasks.first }
+        return running.first ?? ready.first
+    }
+
+    var orderedOpenTasks: [ScheduleItem] {
+        guard plan.hasTasks else { return snapshot.todayOpenTasks }
+        let visible = running + ready
+        let ids = Set(visible.map(\.id))
+        return visible + open.filter { !ids.contains($0.id) }
+    }
+
     var deepWork: [ScheduleItem] { ready.filter { $0.remainingEstimateMinutes(at: now) >= 30 } }
     var remainingMinutes: Int { open.reduce(0) { $0 + $1.remainingEstimateMinutes(at: now) } }
     var unestimatedCount: Int { open.filter { ($0.estimateMinutes ?? 0) <= 0 }.count }
@@ -121,18 +138,20 @@ struct WidgetDashboardData {
 
     /// Project a cached snapshot forward without extra network requests.
     static func entryDates(snapshot: TrackerSnapshot?, now: Date, horizonMinutes: Int = 30,
-                           showsScore: Bool = false) -> [Date] {
+                           showsScore: Bool = false, plan: SavedTaskPlan = SavedTaskPlan()) -> [Date] {
         guard let snapshot, snapshot.date == Date.trackerDateFormatter.string(from: now) else { return [now] }
         // Elapsed time affects the logged fraction even when no task is running.
         let idle = WidgetDashboardData(snapshot: snapshot, now: now).running.isEmpty
-        if idle && !showsScore { return [now] }
+        let transitions = Array(plan.transitions(after: now).prefix(24))
+        if idle && !showsScore { return [now] + transitions }
         let startOfDay = Calendar.current.startOfDay(for: now)
         let minute = floor(now.timeIntervalSince(startOfDay) / 60)
         let step = idle ? 5 : 1
-        return [now] + stride(from: step, through: max(1, min(120, horizonMinutes)), by: step).compactMap { offset in
+        let ticks: [Date] = stride(from: step, through: max(1, min(120, horizonMinutes)), by: step).compactMap { offset in
             let date = startOfDay.addingTimeInterval((minute + Double(offset)) * 60)
             return Date.trackerDateFormatter.string(from: date) == snapshot.date ? date : nil
         }
+        return [now] + Set(ticks).union(transitions).sorted()
     }
 
     /// Timeline entries only need this day's data; the full shared cache stays intact.

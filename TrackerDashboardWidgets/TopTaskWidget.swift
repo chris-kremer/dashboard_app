@@ -13,7 +13,7 @@ struct TopTaskWidget: Widget {
                 .widgetURL(DashboardWidgetOption.upNext.url)
         }
         .configurationDisplayName("Top Task")
-        .description("Start, pause or finish your highest priority task.")
+        .description("Control your current task or start the next one in your plan.")
         .supportedFamilies([.systemSmall])
     }
 }
@@ -25,17 +25,17 @@ struct TopTaskWidgetView: View {
         VStack(alignment: .leading, spacing: 6) {
             WidgetHeading(title: "Top task", icon: "flag.fill")
             if let data = entry.data {
-                if let task = data.snapshot.todayOpenTasks.first {
+                if let task = data.suggestedTask {
                     Text(task.task).font(.system(size: 16, weight: .semibold))
                         .lineLimit(2).minimumScaleFactor(0.82)
-                    TaskWidgetDetail(task: task, now: entry.date, compact: true)
+                    TaskWidgetDetail(task: task, now: entry.date, compact: true, planLabel: data.plan.label(for: task, at: entry.date))
                     Spacer(minLength: 0)
                     if let ratio = task.widgetProgress(at: entry.date) {
                         WidgetMeter(fraction: ratio, color: ratio > 1 ? TrackerStyle.freeTime : TrackerStyle.accent)
                     }
                     WidgetTaskControls(task: task, now: entry.date, expanded: true)
                 } else {
-                    WidgetEmptyState(title: "No open tasks")
+                    WidgetEmptyState(title: data.open.isEmpty ? "No open tasks" : "No tasks ready")
                 }
             } else {
                 WidgetEmptyState(title: "Open Tracker to sync", icon: "arrow.triangle.2.circlepath")
@@ -50,11 +50,13 @@ struct TaskWidgetDetail: View {
     let task: ScheduleItem
     let now: Date
     var compact = false
+    var planLabel: String? = nil
 
     private var detail: String {
         var items: [String] = []
         if task.widgetRunning(at: now) { items.append("Running") }
         else if task.status == .inProgress && task.stop != nil { items.append("Paused") }
+        else if let planLabel { items.append(planLabel) }
         if let estimate = task.sessionEstimateMinutes, estimate > 0 {
             let left = task.remainingEstimateMinutes(at: now)
             items.append(left > 0 ? TrackerTime.label(left) : "Estimate reached")

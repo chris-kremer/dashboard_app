@@ -271,3 +271,73 @@ final class DayPlanBook {
         return plan
     }
 }
+
+/// A small, immutable copy of the saved task times. Widget entries share it
+/// without reading draft state or needing a network request at each boundary.
+struct SavedTaskPlan {
+    private let day: String
+    private var times: [String: Range<Int>] = [:]
+
+    init(day: String = "", blocks: [PlanBlock] = []) {
+        self.day = day
+        for block in blocks where block.kind == .task && block.valid {
+            if let key = block.sourceKey, times[key] == nil { times[key] = block.range }
+        }
+    }
+
+    static func shared(at now: Date) -> Self {
+        let settings = AppSettings.shared
+        settings.reloadSharedWidgetConfiguration()
+        return DayPlanBook(cache: .shared, settings: settings).taskPlan(at: now)
+    }
+
+    var hasTasks: Bool { !times.isEmpty }
+
+    func label(for task: ScheduleItem, at now: Date) -> String? {
+        guard task.date == day, let range = times[task.logicalTaskKey],
+              day == Date.trackerDateFormatter.string(from: now) else { return nil }
+        let minute = TrackerTime.minute(Date.trackerTimeFormatter.string(from: now)) ?? 0
+        let time = PlanBlock.clock(range.lowerBound)
+        if range.contains(minute) { return "Now · " + time }
+        return range.upperBound <= minute ? "Earlier · " + time : "Planned · " + time
+    }
+
+    /// Keep each surface's existing ordering for ties and unscheduled work.
+    func ordered(_ tasks: [ScheduleItem], at now: Date) -> [ScheduleItem] {
+        guard hasTasks, day == Date.trackerDateFormatter.string(from: now) else { return tasks }
+        let minute = TrackerTime.minute(Date.trackerTimeFormatter.string(from: now)) ?? 0
+        func rank(_ task: ScheduleItem) -> (Int, Int) {
+            guard task.date == day, let range = times[task.logicalTaskKey] else { return (3, 0) }
+            if range.contains(minute) { return (0, -range.lowerBound) }
+            if range.lowerBound > minute { return (1, range.lowerBound) }
+            return (2, -range.upperBound)
+        }
+        return tasks.sorted { rank($0) < rank($1) }
+    }
+
+    func transitions(after now: Date) -> [Date] {
+        guard hasTasks, day == Date.trackerDateFormatter.string(from: now) else { return [] }
+        let minutes = Set(times.values.flatMap { [$0.lowerBound, $0.upperBound] })
+        return minutes.sorted().compactMap { minute in
+            guard minute < 1440, let date = Calendar.current.date(bySettingHour: minute / 60,
+                  minute: minute % 60, second: 0, of: now), date > now,
+                  Date.trackerDateFormatter.string(from: date) == day else { return nil }
+            return date
+        }
+    }
+}
+
+extension DayPlanBook {
+    func taskPlan(at now: Date) -> SavedTaskPlan {
+        let day = Date.trackerDateFormatter.string(from: now)
+        return SavedTaskPlan(day: day, blocks: plan(for: day).saved)
+    }
+}
+
+extension ScheduleItem {
+    func isSnoozed(at now: Date) -> Bool {
+        guard let delay, let until = ISO8601DateFormatter.tracker.date(from: delay)
+            ?? ISO8601DateFormatter.trackerFractional.date(from: delay) else { return false }
+        return until > now
+    }
+}

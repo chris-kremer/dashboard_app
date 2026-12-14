@@ -344,8 +344,11 @@ actor TaskLiveActivityCoordinator {
     }
 
     private func suggestions(from snapshot: TrackerSnapshot) -> [TaskLiveActivityAttributes.Suggestion] {
-        snapshot.todayOpenTasks
-            .filter { $0.start == nil || $0.stop != nil }
+        let now = Date()
+        let available = snapshot.todayOpenTasks.filter {
+            ($0.start == nil || $0.stop != nil) && !$0.isSnoozed(at: now)
+        }
+        return SavedTaskPlan.shared(at: now).ordered(available, at: now)
             .prefix(3)
             .map {
                 TaskLiveActivityAttributes.Suggestion(

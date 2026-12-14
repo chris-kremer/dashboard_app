@@ -5,6 +5,7 @@ struct TaskRowView: View {
     let task: ScheduleItem
     var rank: Int?
     var compact = false
+    var planLabel: String? = nil
     @State private var editing = false
     @State private var confirmingDelete = false
     @State private var activeAction: TaskRowAction?
@@ -79,6 +80,7 @@ struct TaskRowView: View {
 
     private func metadata(now: Date) -> String {
         var parts: [String] = []
+        if let planLabel { parts.append(planLabel) }
         if let rank { parts.append("#\(rank)") }
         if let priority = task.priority { parts.append("P\(priority)") }
         if let adjusted = task.adjustedPriority { parts.append("AP \(adjusted)") }

@@ -32,7 +32,7 @@ struct TaskListWidgetContent: View {
 
     var body: some View {
         let data = entry.data
-        let tasks = data?.snapshot.todayOpenTasks ?? []
+        let tasks = data?.orderedOpenTasks ?? []
         VStack(alignment: .leading, spacing: large ? 8 : 4) {
             WidgetHeading(title: "Open tasks", icon: "checklist",
                           detail: data == nil ? nil : "\(tasks.count) left")
@@ -46,7 +46,7 @@ struct TaskListWidgetContent: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(task.task).font(.system(size: large ? 15 : 13, weight: .semibold))
                                 .lineLimit(1)
-                            TaskWidgetDetail(task: task, now: entry.date)
+                            TaskWidgetDetail(task: task, now: entry.date, planLabel: entry.plan.label(for: task, at: entry.date))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         WidgetTaskControls(task: task, now: entry.date, size: large ? 36 : 30)

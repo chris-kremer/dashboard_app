@@ -304,6 +304,69 @@ struct LocalTestStoreTests {
     }
 
     @MainActor
+    static func testPlanSuggestions(directory: URL) throws {
+        let suite = "plan-order-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let cache = SharedCache(directory: directory)
+        let book = DayPlanBook(cache: cache, settings: settings)
+        let day = "2026-10-29"
+        let midnight = Date.trackerDateFormatter.date(from: day)!
+        func time(_ minute: Int) -> Date { midnight.addingTimeInterval(Double(minute * 60)) }
+        let now = time(600)
+        func task(_ id: Int, _ estimate: Int, _ priority: Int) -> ScheduleItem {
+            ScheduleItem(id: "row-\(id)", rowNumber: id, date: day, task: "Same title", category: "Work",
+                         priority: priority, estimateMinutes: estimate, adjustedPriority: priority, status: .open, taskId: "task-\(id)")
+        }
+        let unplanned = task(1, 45, 10), small = task(2, 5, 9), past = task(3, 10, 8)
+        let next = task(4, 30, 2), current = task(5, 30, 1), quick = task(6, 15, 3)
+        var snoozed = task(7, 5, 9), done = task(8, 10, 8)
+        snoozed.delay = ISO8601DateFormatter.trackerFractional.string(from: time(710))
+        done.status = .done
+        let rows = [unplanned, small, past, next, current, quick, snoozed, done]
+        let snapshot = TrackerSnapshot(serverTime: now, date: day, schedule: rows,
+                                       openTasks: rows.filter(\.isOpenDisplayTask), caffeine: [], food: [])
+        let plan = book.plan(for: day)
+        for (row, start) in [(past, 480), (current, 590), (next, 630), (quick, 680), (snoozed, 600), (done, 599)] {
+            plan.put(PlanBlock.task(row, now: now).moved(to: start))
+        }
+        plan.put(.preset(.lunch).moved(to: 605))
+        let eligible = snapshot.todayOpenTasks.filter { !$0.isSnoozed(at: now) }
+        check(book.taskPlan(at: now).ordered(eligible, at: now) == eligible, "Draft work never changes recommendations")
+        try plan.save()
+        let saved = DayPlanBook(cache: cache, settings: settings).taskPlan(at: now)
+        let expected = [current, next, quick, past, unplanned, small]
+        check(saved.ordered(eligible, at: now) == expected, "Current, upcoming, missed, then priority fallback")
+        let data = WidgetDashboardData(snapshot: snapshot, now: now, plan: saved)
+        check(data.ready == expected && data.suggestedTask == current && data.orderedOpenTasks == expected + [snoozed],
+              "Widgets match the app, skip completed and snoozed suggestions, and retain snoozed list entries")
+        check(data.quickWins == [quick, past, small] && data.deepWork == [current, next, unplanned],
+              "Quick and deep widgets prioritize planned choices within their duration filters")
+        check(saved.label(for: current, at: now) == "Now · 09:50" && saved.label(for: next, at: now) == "Planned · 10:30",
+              "Planned suggestions explain their timing")
+        let dates = WidgetDashboardData.entryDates(snapshot: snapshot, now: now, plan: saved)
+        check(dates == Set(dates).sorted() && dates.first == now && dates.contains(time(620)) && dates.contains(time(630))
+              && !dates.contains(time(650)), "Idle widgets get sorted boundary entries for tasks, excluding meal boundaries")
+        let later = WidgetDashboardData(snapshot: snapshot, now: time(620), plan: saved)
+        check(later.suggestedTask == next && later.ready.prefix(3) == [next, quick, current], "End boundary advances to the next task")
+        var working = snapshot
+        working.schedule[0].status = .inProgress
+        working.schedule[0].start = "09:30"
+        working.openTasks = working.schedule.filter(\.isOpenDisplayTask)
+        let live = WidgetDashboardData(snapshot: working, now: now, plan: saved)
+        check(live.suggestedTask?.id == unplanned.id && live.ready.first == current, "Keep active controls and recommend the plan next")
+        check(saved.ordered(eligible, at: time(1440)) == eligible, "Yesterday’s order never leaks into today")
+        for block in plan.blocks { plan.remove(block.id) }
+        check(book.taskPlan(at: now).ordered(eligible, at: now) == expected, "Editing a saved plan leaves recommendations unchanged")
+        try plan.save()
+        let cleared = DayPlanBook(cache: cache, settings: settings).taskPlan(at: now)
+        let normal = WidgetDashboardData(snapshot: snapshot, now: now, plan: cleared)
+        check(normal.suggestedTask == unplanned && normal.quickWins.first == small, "Clearing restores priority and shortest-first ordering")
+        print("Saved-plan recommendations, widget timing, filters and running controls passed")
+    }
+
+    @MainActor
     static func testTaskPlanMembership(directory: URL) throws {
         let suite = "plan-membership-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -851,6 +914,7 @@ struct LocalTestStoreTests {
         try testPlanAutoFill(directory: directory)
         testDayProjection()
         try testPlanningInvitation(directory: directory)
+        try testPlanSuggestions(directory: directory.appendingPathComponent("plan-suggestions"))
         try testTaskPlanMembership(directory: directory.appendingPathComponent("plan-membership"))
         try testPlanReminders(directory: directory.appendingPathComponent("plan-alerts"))
         let store = LocalTestStore(directory: directory)

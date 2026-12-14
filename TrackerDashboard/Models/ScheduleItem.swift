@@ -76,10 +76,16 @@ struct TaskSuggestion: Codable, Identifiable, Equatable {
 }
 
 extension ScheduleItem {
-    /// The editable estimate remains the full book. Displays use today's reading budget.
+    // Fix the allowance at the start of the day. Crossing the estimated end
+    // must not unlock another hour mid-session, nor mark the book finished.
+    private func readingAllowance(before: Int) -> Int {
+        guard let full = estimateMinutes, full > before else { return 60 }
+        return min(60, full - before)
+    }
+
     var sessionEstimateMinutes: Int? {
-        guard readingProgress != nil, let estimateMinutes else { return estimateMinutes }
-        return min(60, max(0, estimateMinutes - (readingProgress?.loggedBeforeDateMinutes ?? 0)))
+        guard let progress = readingProgress else { return estimateMinutes }
+        return readingAllowance(before: progress.loggedBeforeDateMinutes)
     }
 
     private func readingTimestamp(_ value: String) -> Date? {
@@ -105,11 +111,11 @@ extension ScheduleItem {
     }
 
     func remainingEstimateMinutes(at now: Date) -> Int {
-        if let progress = readingProgress, let full = estimateMinutes {
+        if let progress = readingProgress {
             let live = liveReadingMinutes(at: now)
             let before = progress.loggedBeforeDateMinutes + (progress.liveDate.map { $0 < date } == true ? live : 0)
             let today = progress.loggedOnDateMinutes + (progress.liveDate == date ? live : 0)
-            return max(0, min(60, max(0, full - before)) - today)
+            return max(0, readingAllowance(before: before) - today)
         }
         let estimate = max(0, estimateMinutes ?? 0)
         guard status == .inProgress,

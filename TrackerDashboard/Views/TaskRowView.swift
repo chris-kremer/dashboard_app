@@ -14,7 +14,8 @@ struct TaskRowView: View {
 
     var body: some View {
         SwiftUI.TimelineView(.periodic(from: .now, by: 15)) { context in
-            content
+            content(now: context.date)
+                .disabled(sync.savingReadingRows.contains(task.rowNumber))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
                 .padding(.horizontal, 4)
@@ -50,7 +51,7 @@ struct TaskRowView: View {
         }
     }
 
-    private var content: some View {
+    private func content(now: Date) -> some View {
         HStack(alignment: .center, spacing: 4) {
             Button { editing = true } label: {
                 VStack(alignment: .leading, spacing: 5) {
@@ -58,7 +59,7 @@ struct TaskRowView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(TrackerStyle.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(metadata)
+                    Text(metadata(now: now))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -74,33 +75,34 @@ struct TaskRowView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Edit task, notes and scheduling")
-            startStopButton
+            if task.readingProgress == nil || !isRunning { startStopButton }
             Button { trigger(.done) } label: {
                 Image(systemName: activeAction == .done ? "checkmark.circle.fill" : "checkmark.circle")
                     .font(.title2).foregroundStyle(TrackerStyle.accent).frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .help("Mark done").accessibilityLabel("Finish \(task.task)")
+            .help(task.readingProgress == nil ? "Mark done" : "End session")
+            .accessibilityLabel(task.readingProgress == nil ? "Finish \(task.task)" : "End session")
             .buttonStyle(.plain).disabled(activeAction != nil)
-            Menu {
-                Button("Mark done", systemImage: "checkmark") { trigger(.done) }
+            ReadingMenu(task: task) {
+                Button(task.readingProgress == nil ? "Mark done" : "End session", systemImage: "checkmark") { trigger(.done) }
                 Button("Edit task", systemImage: "pencil") { editing = true }
                 Button("Snooze 2 hours", systemImage: "clock.arrow.circlepath") { Task { await sync.snoozeTask(task) } }
                 Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
-            } label: {
-                Image(systemName: "ellipsis").frame(width: 44, height: 44)
             }
-            .accessibilityLabel("More actions for \(task.task)")
+            .disabled(activeAction != nil)
         }
     }
 
-    private var metadata: String {
+    private func metadata(now: Date) -> String {
         var parts: [String] = []
         if let rank { parts.append("#\(rank)") }
         if let priority = task.priority { parts.append("P\(priority)") }
         if let adjusted = task.adjustedPriority { parts.append("AP \(adjusted)") }
         if !task.category.isEmpty { parts.append(task.category) }
-        if let estimate = task.sessionEstimateMinutes { parts.append(TrackerTime.label(estimate)) }
+        if task.readingProgress != nil {
+            parts.append("\(TrackerTime.label(task.remainingEstimateMinutes(at: now))) left today")
+        } else if let estimate = task.sessionEstimateMinutes { parts.append(TrackerTime.label(estimate)) }
         if let startedAt = taskStartDate() ?? startedAtOverride {
             parts.append(elapsedText(since: startedAt, until: stoppedAtOverride ?? task.dateTime(from: task.stop)))
         } else if let planned = task.plannedStart { parts.append(planned) }
@@ -148,7 +150,7 @@ struct TaskRowView: View {
         Task {
             switch action {
             case .done:
-                await animateDoneFill()
+                if task.readingProgress == nil { await animateDoneFill() }
                 await sync.completeTask(task)
             case .start:
                 await MainActor.run {

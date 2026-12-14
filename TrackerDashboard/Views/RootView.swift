@@ -95,6 +95,7 @@ struct RootView: View {
         }
         .tint(TrackerStyle.accent)
         .background(TrackerStyle.background)
+        .readingSaveAlert()
         .alert("All tasks done", isPresented: Binding(get: { sync.projectToClose != nil }, set: { if !$0 { sync.projectToClose = nil } })) {
             Button("Close project") {
                 guard let project = sync.projectToClose else { return }

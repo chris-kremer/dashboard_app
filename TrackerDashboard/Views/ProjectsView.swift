@@ -385,7 +385,7 @@ struct ProjectEditorView: View {
                 if hasDeadline { DatePicker("Finish by", selection: $deadline, displayedComponents: .date) }
                 if let followUp = project?.completionTask {
                     Section("Persistent project") {
-                        Text(project?.readingPolicy == true ? "Book estimates cover the whole book. Today allows up to one hour, less any reading already done today. When every unfinished book has less than one hour left, this project adds “\(followUp.title)” (\(followUp.estimateMinutes) min, priority \(followUp.priority))." : "When every to-do is finished, this project stays open and adds “\(followUp.title)” (\(followUp.estimateMinutes) min, priority \(followUp.priority)).")
+                        Text(project?.readingPolicy == true ? "Today’s reading budget is up to one hour per book. “End session” keeps the book open. Use “Edit time remaining” for Libby’s time left. Choosing “Finished book” adds “\(followUp.title)” (\(followUp.estimateMinutes) min, priority \(followUp.priority))." : "When every to-do is finished, this project stays open and adds “\(followUp.title)” (\(followUp.estimateMinutes) min, priority \(followUp.priority)).")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

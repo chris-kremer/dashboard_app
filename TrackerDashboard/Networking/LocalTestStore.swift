@@ -171,6 +171,10 @@ final class LocalTestStore {
             var task = database.tasks[index]
             if method == "PATCH", components.count == 2 {
                 let patch = try decode(TaskPatchRequest.self)
+                // The sandbox has no reading ledger. Never acknowledge a no-op.
+                if patch.finishBook == true || patch.readingMinutesLeft != nil {
+                    throw APIError.httpStatus(400, "Book actions require a synced reading project.")
+                }
                 if let value = patch.priority { task.priority = value; task.adjustedPriority = value }
                 if let value = patch.estimateMinutes { task.estimateMinutes = value }
                 if let value = patch.comment { task.comment = value }

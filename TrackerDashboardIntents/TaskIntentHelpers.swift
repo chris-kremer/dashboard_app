@@ -352,7 +352,7 @@ actor TaskLiveActivityCoordinator {
                     rowId: $0.id,
                     task: $0.task,
                     category: $0.category,
-                    estimateMinutes: $0.sessionEstimateMinutes
+                    estimateMinutes: $0.readingProgress == nil ? $0.sessionEstimateMinutes : $0.remainingEstimateMinutes(at: Date())
                 )
             }
     }

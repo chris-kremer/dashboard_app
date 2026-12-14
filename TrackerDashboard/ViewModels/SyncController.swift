@@ -23,6 +23,8 @@ final class SyncController {
     var projectsLoaded = false
     var projectError: String?
     var projectBusy = false
+    var readingError: String?
+    private(set) var savingReadingRows: Set<Int> = []
     var projectToClose: TrackerProject?
     private(set) var savingSleepDate: String?
     private(set) var checkingSleep = false
@@ -148,6 +150,8 @@ final class SyncController {
     func reloadConnectionData() {
         plans = DayPlanBook(cache: cache, settings: settings)
         connectionGeneration += 1
+        readingError = nil
+        savingReadingRows.removeAll()
         refreshGeneration += 1
         isRefreshing = false
         savingSleepDate = nil
@@ -452,7 +456,60 @@ final class SyncController {
         }
     }
 
+    enum ReadingAction {
+        case endSession(source: String)
+        case finishBook
+        case timeRemaining(Int)
+    }
+
+    @discardableResult
+    func saveReading(_ task: ScheduleItem, action: ReadingAction) async -> Bool {
+        guard task.readingProgress != nil, savingReadingRows.insert(task.rowNumber).inserted else { return false }
+        let connection = connectionGeneration
+        defer { if connection == connectionGeneration { savingReadingRows.remove(task.rowNumber) } }
+        readingError = nil
+        let stop = task.stop ?? (task.start == nil ? nil : Date.trackerTimeFormatter.string(from: Date()))
+        let message: String
+        do {
+            switch action {
+            case let .endSession(source):
+                let saved = try await apiClient.completeTask(rowNumber: task.rowNumber, source: source, stop: stop)
+                guard saved.status == .logged || saved.status == .done else { throw APIError.invalidResponse }
+                message = "Reading session ended"
+            case .finishBook:
+                let saved = try await apiClient.updateTask(rowNumber: task.rowNumber,
+                    patch: TaskPatchRequest(stop: stop, finishBook: true))
+                guard saved.status == .done else { throw APIError.invalidResponse }
+                message = "Book finished"
+            case let .timeRemaining(minutes):
+                let saved = try await apiClient.updateTask(rowNumber: task.rowNumber,
+                    patch: TaskPatchRequest(readingMinutesLeft: minutes))
+                guard let estimate = saved.estimateMinutes, estimate >= minutes else { throw APIError.invalidResponse }
+                message = "Time remaining updated"
+            }
+        } catch {
+            guard connection == connectionGeneration else { return false }
+            readingError = "Could not confirm the change. Refresh before retrying. \(error.localizedDescription)"
+            return false
+        }
+        guard connection == connectionGeneration else { return false }
+        // A single row cannot represent a new continuation or the revised reading ledger.
+        let generation = refreshGeneration + 1
+        await refresh()
+        guard connection == connectionGeneration else { return false }
+        guard generation == refreshGeneration, !Task.isCancelled, syncState.lastError == nil else {
+            readingError = "Change saved, but the latest reading progress could not be verified. Refresh to check it."
+            return false
+        }
+        postSaveConfirmation(message)
+        return true
+    }
+
     func completeTask(_ task: ScheduleItem, source: String = "ios") async {
+        if task.readingProgress != nil {
+            await saveReading(task, action: .endSession(source: source))
+            return
+        }
         let stopTime = Date.trackerTimeFormatter.string(from: Date())
         var optimistic = task
         optimistic.status = .done

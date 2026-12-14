@@ -59,6 +59,8 @@ struct TaskPatchRequest: Codable, Equatable {
     var stop: String?
     var status: TaskStatus?
     var clearsStop = false
+    var finishBook: Bool?
+    var readingMinutesLeft: Int?
 
     enum CodingKeys: String, CodingKey {
         case priority
@@ -68,6 +70,8 @@ struct TaskPatchRequest: Codable, Equatable {
         case start
         case stop
         case status
+        case finishBook
+        case readingMinutesLeft
     }
 
     func encode(to encoder: Encoder) throws {
@@ -83,6 +87,18 @@ struct TaskPatchRequest: Codable, Equatable {
             try container.encodeIfPresent(stop, forKey: .stop)
         }
         try container.encodeIfPresent(status, forKey: .status)
+        try container.encodeIfPresent(finishBook, forKey: .finishBook)
+        try container.encodeIfPresent(readingMinutesLeft, forKey: .readingMinutesLeft)
+    }
+}
+
+enum ReadingTimeInput {
+    static func total(hours: String, minutes: String) -> Int? {
+        guard !hours.isEmpty || !minutes.isEmpty,
+              hours.allSatisfy(\.isNumber), minutes.allSatisfy(\.isNumber),
+              let h = Int(hours.isEmpty ? "0" : hours), let m = Int(minutes.isEmpty ? "0" : minutes),
+              m < 60, h <= (Int.max - m) / 60 else { return nil }
+        return h * 60 + m
     }
 }
 

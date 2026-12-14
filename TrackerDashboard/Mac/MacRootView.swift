@@ -88,6 +88,7 @@ struct MacRootView: View {
                 switch navigation.selectedSection {
                 case .today: TodayView()
                 case .tasks: TasksView()
+                case .planner: PlannerView()
                 case .timeline: TimelineView()
                 case .insights: InsightsView()
                 case .settings: SettingsView()
@@ -183,6 +184,7 @@ struct MacRootView: View {
         .onChange(of: navigation.selectedSection) { _, section in savedSection = section.rawValue }
         .onOpenURL { url in
             if ["trackerdashboardmac", "trackerdashboard"].contains(url.scheme ?? "") {
+                if url.host == "planner" { navigation.selectedSection = .planner }
                 if url.host == "timeline" { navigation.selectedSection = .timeline }
                 if url.host == "tasks" { navigation.selectedSection = .tasks }
                 if url.host == "today" { navigation.selectedSection = .today }
@@ -287,7 +289,7 @@ struct MacDashboardCommands: Commands {
                 .disabled(actions == nil)
         }
         CommandMenu("Dashboard") {
-            ForEach(Array(TrackerSection.allCases.enumerated()), id: \.element.id) { index, section in
+            ForEach(Array([TrackerSection.today, .tasks, .timeline, .insights, .settings, .planner].enumerated()), id: \.element.id) { index, section in
                 Button(section.title) { actions?.navigate(section) }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                     .disabled(actions == nil)

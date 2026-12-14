@@ -179,6 +179,72 @@ struct LocalTestStoreTests {
         precondition(value, message)
     }
 
+    static func testDayPlan(directory: URL) throws {
+        let day = "2026-10-29"
+        let midnight = Date.trackerDateFormatter.date(from: day)!
+        let now = midnight.addingTimeInterval(11 * 3600)
+        let file = directory.appendingPathComponent("plans/sample.json")
+        let plan = DayPlan(file: file)
+        let task = ScheduleItem(id: "row1", rowNumber: 1, date: day, task: "Draft", category: "Work",
+                                estimateMinutes: 45, status: .open, taskId: "draft")
+        var copy = task
+        copy.date = "2026-10-30"
+        check(plan.available([copy, task], on: day).map(\.date) == [day], "Planner deduplicates logical tasks")
+        var stale = task
+        stale.date = "2026-10-28"
+        stale.taskId = "stale"
+        var upcoming = task
+        upcoming.date = "2026-10-30"
+        upcoming.taskId = "next"
+        let rows = [stale, upcoming, task]
+        check(plan.available(rows, on: day, today: day).map(\.taskId) == ["draft"],
+              "Today's tray excludes historical rollover and future rows")
+        check(plan.available(rows, on: upcoming.date, today: day).map(\.taskId) == ["next", "draft"],
+              "Planning tomorrow offers tomorrow's work first, then today's open tasks")
+        let block = PlanBlock.task(task, now: now).moved(to: PlanBlock.snap(547.8))
+        check(block.start == 550 && block.duration == 45, "Drops snap and preserve the task estimate")
+        check(block.moved(to: -10).start == 0 && block.moved(to: 1430).end == 1440, "Drag stays in the day")
+        var noEstimate = task
+        noEstimate.estimateMinutes = nil
+        check(PlanBlock.task(noEstimate, now: now).duration == 30, "Missing estimates use an editable half hour")
+        plan.put(block)
+        plan.put(PlanBlock.task(task, now: now))
+        check(plan.available([task], on: day).isEmpty && plan.blocks.count == 1, "Planned work leaves the tray once")
+        let lunch = PlanBlock.preset(.lunch).moved(to: 570)
+        plan.put(lunch)
+        check(plan.plannedMinutes == 65 && plan.nextSlot(from: 560, duration: 30) == 615,
+              "Overlapping blocks count once and the next free start skips both")
+        let placements = PlanBlock.layout([lunch, block, .preset(.dinner).moved(to: 1000)], minimumMinutes: 15)
+        check(placements.map(\.columns) == [2,2,1] && placements[0].column != placements[1].column,
+              "Overlaps stay editable and later blocks regain the full width")
+        check(plan.changed && plan.saved.isEmpty && DayPlan(file: file).blocks.isEmpty,
+              "Unsaved drafts do not appear in Timeline")
+        let overnight = PlanBlock.event(key: "night", title: "Flight", from: midnight.addingTimeInterval(-3600),
+                                        to: midnight.addingTimeInterval(3600), on: midnight)!
+        let late = PlanBlock.event(key: "late", title: "Concert", from: midnight.addingTimeInterval(23 * 3600),
+                                   to: midnight.addingTimeInterval(25 * 3600), on: midnight)!
+        check(overnight.range == 0..<60 && late.range == 1380..<1440, "Calendar events clip at both midnights")
+        plan.addEvents([overnight, late, overnight])
+        plan.addEvents([late])
+        check(plan.blocks.count == 4, "Calendar prefill is idempotent and keeps existing plans")
+        try plan.save()
+        check(!plan.changed && DayPlan(file: file).saved == plan.blocks, "Saved plans reopen in chronological order")
+        plan.put(block.moved(to: 650))
+        check(plan.blocks.count == 4 && plan.saved.contains(block), "Editing a saved task moves only the draft")
+        plan.remove(block.id)
+        check(plan.available([task], on: day).count == 1, "Removing a block returns the task to its tray")
+        plan.undo()
+        try plan.save()
+        check(DayPlan(file: file).saved.contains(block.moved(to: 650)), "Moving, undo and resaving survive reload")
+        let snapshot = TrackerSnapshot(serverTime: now, date: day, schedule: [task], openTasks: [task], caffeine: [], food: [])
+        check(snapshot.productiveMinutes(now: now) == 0 && snapshot.finishedTaskCount == 0,
+              "No planning step creates actual tracked time")
+        try Data("bad".utf8).write(to: file)
+        let failed = DayPlan(file: file)
+        check(failed.loadFailed && (try? failed.save()) == nil, "Unreadable plans are protected from accidental overwrite")
+        print("Day planner drag, layout, calendar, editing and persistence checks passed")
+    }
+
     static func testLiveCoverage() {
         let day = "2026-10-27"
         let midnight = Date.trackerDateFormatter.date(from: day)!
@@ -407,6 +473,7 @@ struct LocalTestStoreTests {
     static func main() async throws {
         try testReadingAllowance()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
+        try testDayPlan(directory: directory)
         let store = LocalTestStore(directory: directory)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RejectNetwork.self]

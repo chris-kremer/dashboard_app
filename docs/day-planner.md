@@ -1,0 +1,18 @@
+# Day planner
+
+Choose **Planner** in the Mac sidebar (⌘6) or iPhone dock. Use the date picker to plan another day. Each day has its own draft.
+
+- The tray shows open tasks for the selected date. Future dates also offer today’s unfinished work. Drag a to-do onto the grid. On iPhone, hold a card in the horizontal tray and drag it up. A preview shows the start time in five-minute steps. You can also tap the card to enter an exact start and duration.
+- The tray uses the remaining task estimate. If there is no remaining estimate, the initial block is 30 minutes. Durations are editable. A task leaves the tray while it is in that day's plan.
+- Choose **Time blocks** for Breakfast, Lunch, Dinner, Private time, Break or a custom block. Tap an empty spot to add a block directly there.
+- Use **Prefill from Calendar** (the calendar with a plus on iPhone) to choose timed events. Grant Calendar access when prompted. Copying is optional and one-way. All-day and canceled events are skipped. Overnight events are clipped to the selected date. Importing the same event again skips existing copies.
+- Drag a block to move it. Tap to change the title, start or duration, or remove it. Adjacent blocks may share a boundary. Overlapping blocks sit side by side and the duration summary counts their shared minutes once.
+- Choose **Save plan** (⌘S on Mac). The signed-in app and test mode keep separate local files. Plans stay on the device that saved them. Drafts survive day and tab changes during the session. Save before quitting. After a save, further changes remain in the draft until you save again.
+
+In **Timeline**, the Plan row shows saved blocks in gray with dotted borders. Select a block to inspect its time and choose **Edit plan** to return to that date. On future days, Timeline shows just the plan. From Planner, use the options menu to show the saved plan in Timeline.
+
+Planning never starts a timer, records a meal, changes Calendar, completes a task, fills a logging gap or awards Day Score points. Log actual activity as usual.
+
+## Checks
+
+Run `bash tests/run-local-test-store-tests.sh` for the isolated model and persistence checks. On a device, try a short task and a long task, two overlapping events, repeated imports, a move followed by Undo, a save and relaunch, and a second save after removal. Confirm that declining Calendar access leaves manual planning available.

@@ -107,7 +107,7 @@ final class SharedCache {
         try data.write(to: url, options: [.atomic])
     }
 
-    private func fileURL(_ fileName: String) -> URL? {
+    func fileURL(_ fileName: String) -> URL? {
         if let directory { return directory.appendingPathComponent(fileName) }
         // Keep test caches and pending writes separate from connected accounts.
         let fileName = AppSettings.shared.sharedCacheUsesLocalTestData ? "test-\(fileName)" : fileName

@@ -3,6 +3,7 @@ import SwiftUI
 enum TrackerSection: String, CaseIterable, Identifiable {
     case today
     case tasks
+    case planner
     case timeline
     case insights
     case settings
@@ -13,6 +14,7 @@ enum TrackerSection: String, CaseIterable, Identifiable {
         switch self {
         case .today: "Today"
         case .tasks: "Tasks"
+        case .planner: "Planner"
         case .timeline: "Timeline"
         case .insights: "Insights"
         case .settings: "Settings"
@@ -23,6 +25,7 @@ enum TrackerSection: String, CaseIterable, Identifiable {
         switch self {
         case .today: "sun.max"
         case .tasks: "checklist"
+        case .planner: "calendar.badge.clock"
         case .timeline: "calendar.day.timeline.left"
         case .insights: "chart.bar.xaxis"
         case .settings: "gearshape"
@@ -33,6 +36,8 @@ enum TrackerSection: String, CaseIterable, Identifiable {
 @Observable
 final class AppNavigation {
     var selectedSection: TrackerSection = .today
+    var planDate = Date()
+    var timelinePlanDate: Date?
     var selectedTask: ScheduleItem?
     var showingCoverageGaps = false
 }

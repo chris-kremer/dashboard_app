@@ -15,35 +15,38 @@ struct RootView: View {
                     .padding(.vertical, 6)
                     .background(.thinMaterial)
             }
-            TabView(selection: $navigation.selectedSection) {
-            TodayView()
-                .trackerHidesSystemTabBar()
-                    .tabItem { Label("Today", systemImage: "sun.max") }
-                    .tag(TrackerSection.today)
+            // Keep the five primary screens in TabView to avoid UIKit's More tab.
+            if navigation.selectedSection == .settings {
+                SettingsView()
+            } else {
+                TabView(selection: $navigation.selectedSection) {
+                    TodayView()
+                    .trackerHidesSystemTabBar()
+                        .tabItem { Label("Today", systemImage: "sun.max") }
+                        .tag(TrackerSection.today)
 
-            TasksView()
-                .trackerHidesSystemTabBar()
-                    .tabItem { Label("Tasks", systemImage: "checklist") }
-                    .tag(TrackerSection.tasks)
+                    TasksView()
+                    .trackerHidesSystemTabBar()
+                        .tabItem { Label("Tasks", systemImage: "checklist") }
+                        .tag(TrackerSection.tasks)
 
-            TimelineView()
-                .trackerHidesSystemTabBar()
-                    .tabItem { Label("Timeline", systemImage: "calendar.day.timeline.left") }
-                    .tag(TrackerSection.timeline)
+                    PlannerView()
+                    .trackerHidesSystemTabBar()
+                        .tabItem { Label("Planner", systemImage: "calendar.badge.clock") }
+                        .tag(TrackerSection.planner)
 
-            InsightsView()
-                .trackerHidesSystemTabBar()
-                    .tabItem { Label("Insights", systemImage: "chart.bar.xaxis") }
-                    .tag(TrackerSection.insights)
+                    TimelineView()
+                    .trackerHidesSystemTabBar()
+                        .tabItem { Label("Timeline", systemImage: "calendar.day.timeline.left") }
+                        .tag(TrackerSection.timeline)
 
-            SettingsView()
-                .trackerHidesSystemTabBar()
-                    .tabItem { Label("Settings", systemImage: "gearshape") }
-                    .tag(TrackerSection.settings)
+                    InsightsView()
+                    .trackerHidesSystemTabBar()
+                        .tabItem { Label("Insights", systemImage: "chart.bar.xaxis") }
+                        .tag(TrackerSection.insights)
+                }
+                .toolbar(.hidden, for: .tabBar)
             }
-#if os(iOS)
-            .toolbar(.hidden, for: .tabBar)
-#endif
 #if os(iOS)
             // Reserve real layout space: TabView can swallow nested bottom insets.
             // The navigation bar must never overlap a child's Add control.
@@ -54,7 +57,7 @@ struct RootView: View {
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: section.systemImage).font(.system(size: 19))
-                            Text(section.title).font(.caption2)
+                            Text(section.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .multilineTextAlignment(.center)
                         }
@@ -85,7 +88,7 @@ struct RootView: View {
         .environment(navigation)
         .onOpenURL { url in
             if url.scheme == "trackerdashboard", let host = url.host,
-               ["today", "tasks", "timeline", "insights"].contains(host), let section = TrackerSection(rawValue: host) {
+               ["today", "tasks", "planner", "timeline", "insights"].contains(host), let section = TrackerSection(rawValue: host) {
                 navigation.selectedSection = section
             }
         }

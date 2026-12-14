@@ -1,0 +1,222 @@
+import Foundation
+import Observation
+import CryptoKit
+
+enum PlanKind: String, Codable, CaseIterable {
+    case task, calendar, breakfast, lunch, dinner, personal, rest, custom
+
+    static let presets: [Self] = [.breakfast, .lunch, .dinner, .personal, .rest, .custom]
+
+    var label: String {
+        switch self {
+        case .task: "Task"
+        case .calendar: "Calendar"
+        case .breakfast: "Breakfast"
+        case .lunch: "Lunch"
+        case .dinner: "Dinner"
+        case .personal: "Private time"
+        case .rest: "Break"
+        case .custom: "Custom block"
+        }
+    }
+
+    var minutes: Int {
+        switch self {
+        case .rest: 15
+        case .lunch: 45
+        case .dinner, .personal: 60
+        default: 30
+        }
+    }
+}
+
+/// A plan is a local intention. It never writes to the schedule or starts a timer.
+struct PlanBlock: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var kind: PlanKind
+    var title: String
+    var start: Int
+    var duration: Int
+    var sourceKey: String?
+
+    var end: Int { start + duration }
+    var range: Range<Int> { start..<end }
+    var time: String { Self.clock(start) + "–" + Self.clock(end) }
+    static func clock(_ minute: Int) -> String { String(format: "%02d:%02d", minute / 60, minute % 60) }
+    var valid: Bool {
+        (0..<1440).contains(start) && (1...(1440 - start)).contains(duration)
+            && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func taskKey(_ task: ScheduleItem) -> String {
+        let id = task.taskId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return id.isEmpty ? "row:" + task.id : "task:" + id
+    }
+
+    static func task(_ task: ScheduleItem, now: Date) -> Self {
+        let remaining = task.remainingEstimateMinutes(at: now)
+        return Self(kind: .task, title: task.task, start: 0,
+                    duration: min(1440, remaining > 0 ? remaining : 30), sourceKey: taskKey(task))
+    }
+
+    static func preset(_ kind: PlanKind) -> Self {
+        Self(kind: kind, title: kind.label, start: 0, duration: kind.minutes)
+    }
+
+    func moved(to minute: Int) -> Self {
+        var block = self
+        block.start = min(1440 - duration, max(0, minute))
+        return block
+    }
+
+    static func snap(_ minute: Double) -> Int {
+        min(1435, max(0, Int((minute / 5).rounded()) * 5))
+    }
+
+    // Calendar intervals are clipped to local day boundaries, including DST days.
+    static func event(key: String, title: String, from: Date, to: Date, on date: Date,
+                      calendar: Calendar = .current) -> Self? {
+        guard let day = calendar.dateInterval(of: .day, for: date),
+              from < to, from < day.end, to > day.start else { return nil }
+        func minute(_ time: Date) -> Int {
+            calendar.component(.hour, from: time) * 60 + calendar.component(.minute, from: time)
+        }
+        let start = from <= day.start ? 0 : minute(from)
+        let end = to >= day.end ? 1440 : minute(to)
+        return Self(kind: .calendar, title: title.isEmpty ? "Calendar event" : title, start: start,
+                    duration: max(1, end - start), sourceKey: key)
+    }
+
+    static func ordered(_ a: Self, _ b: Self) -> Bool {
+        (a.start, a.duration, a.id.uuidString) < (b.start, b.duration, b.id.uuidString)
+    }
+
+    /// Assign columns only inside overlapping groups. Short items retain a readable label.
+    struct Placement: Identifiable {
+        let block: PlanBlock
+        let column: Int
+        var columns: Int
+        var id: UUID { block.id }
+    }
+
+    static func layout(_ blocks: [Self], minimumMinutes: Int) -> [Placement] {
+        var placed: [Placement] = []
+        var ends: [Int] = []
+        var group = 0
+        for block in blocks.sorted(by: ordered) {
+            if ends.allSatisfy({ $0 <= block.start }) {
+                group = placed.count
+                ends.removeAll(keepingCapacity: true)
+            }
+            let column = ends.firstIndex { $0 <= block.start } ?? ends.count
+            let end = block.start + max(minimumMinutes, block.duration)
+            if column == ends.count {
+                ends.append(end)
+                for i in group..<placed.count { placed[i].columns = ends.count }
+            } else { ends[column] = end }
+            placed.append(Placement(block: block, column: column, columns: ends.count))
+        }
+        return placed
+    }
+}
+
+@Observable
+final class DayPlan {
+    private let file: URL?
+    private(set) var saved: [PlanBlock] = []
+    private(set) var blocks: [PlanBlock] = []
+    private(set) var loadFailed = false
+    private var undoStack: [[PlanBlock]] = []
+    var changed: Bool { blocks != saved }
+    var canUndo: Bool { !undoStack.isEmpty }
+    var plannedMinutes: Int { TrackerTime.unionMinutes(blocks.map(\.range)) }
+
+    init(file: URL?) {
+        self.file = file
+        guard let file else { loadFailed = true; return }
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        do {
+            let data = try TrackerJSON.decoder.decode([PlanBlock].self, from: Data(contentsOf: file))
+            guard data.allSatisfy(\.valid), Set(data.map(\.id)).count == data.count else { loadFailed = true; return }
+            saved = data.sorted(by: PlanBlock.ordered)
+            blocks = saved
+        } catch { loadFailed = true }
+    }
+
+    func available(_ tasks: [ScheduleItem], on date: String,
+                   today: String = Date.trackerDateFormatter.string(from: Date())) -> [ScheduleItem] {
+        var keys = Set(blocks.filter { $0.kind == .task }.compactMap(\.sourceKey))
+        // The server also returns old rollover rows. Only offer the selected day's
+        // work and, when planning ahead, today's still-open tasks.
+        return tasks.filter {
+            ($0.date == date || (date > today && $0.date == today)) && $0.isOpenDisplayTask
+        }.sorted { a, b in
+            if (a.date == date) != (b.date == date) { return a.date == date }
+            return ProjectCatalog.priorityOrder(a, b)
+        }.filter { keys.insert(PlanBlock.taskKey($0)).inserted }
+    }
+
+    func nextSlot(from minute: Int, duration: Int) -> Int {
+        var start = minute
+        for block in blocks where block.end > start {
+            if start + duration <= block.start { break }
+            start = block.end
+        }
+        return min(start, 1440 - duration)
+    }
+
+    private func replace(_ next: [PlanBlock]) {
+        let sorted = next.sorted(by: PlanBlock.ordered)
+        guard sorted != blocks, !loadFailed else { return }
+        undoStack.append(blocks)
+        if undoStack.count > 50 { undoStack.removeFirst() }
+        blocks = sorted
+    }
+
+    func put(_ block: PlanBlock) {
+        guard block.valid else { return }
+        var copy = blocks.filter { $0.id != block.id }
+        if let key = block.sourceKey, copy.contains(where: { $0.kind == block.kind && $0.sourceKey == key }) { return }
+        copy.append(block)
+        replace(copy)
+    }
+
+    func addEvents(_ events: [PlanBlock]) {
+        var keys = Set(blocks.filter { $0.kind == .calendar }.compactMap(\.sourceKey))
+        let new = events.filter { $0.kind == .calendar && $0.valid && keys.insert($0.sourceKey ?? $0.id.uuidString).inserted }
+        replace(blocks + new)
+    }
+
+    func remove(_ id: UUID) { replace(blocks.filter { $0.id != id }) }
+    func undo() { if let previous = undoStack.popLast() { blocks = previous } }
+    func revert() { replace(saved) }
+
+    func save() throws {
+        guard let file, !loadFailed else { throw CocoaError(.fileWriteUnknown) }
+        let data = try TrackerJSON.encoder.encode(blocks)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: file, options: .atomic)
+        saved = blocks
+        undoStack.removeAll()
+    }
+}
+
+final class DayPlanBook {
+    private var plans: [String: DayPlan] = [:]
+    private let cache: SharedCache
+    private let scope: String
+
+    init(cache: SharedCache, settings: AppSettings) {
+        self.cache = cache
+        scope = settings.usesLocalTestData ? "demo" : SHA256.hash(data: Data(settings.apiBaseURL.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func plan(for date: String) -> DayPlan {
+        if let plan = plans[date] { return plan }
+        guard let day = Date.trackerDateFormatter.date(from: date),
+              Date.trackerDateFormatter.string(from: day) == date else { return DayPlan(file: nil) }
+        let plan = DayPlan(file: cache.fileURL("plan-\(scope)-\(date).json"))
+        plans[date] = plan
+        return plan
+    }
+}

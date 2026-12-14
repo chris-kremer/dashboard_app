@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TimelineView: View {
     @Environment(SyncController.self) private var sync
+    @Environment(AppNavigation.self) private var navigation
     @Environment(MediaSyncController.self) private var mediaSync
     @State private var selectedTask: ScheduleItem?
     @State private var showingGaps = false
@@ -16,6 +17,8 @@ struct TimelineView: View {
 
     private var dateKey: String { Date.trackerDateFormatter.string(from: selectedDate) }
     private var isToday: Bool { Calendar.current.isDateInToday(selectedDate) }
+    private var future: Bool { Calendar.current.startOfDay(for: selectedDate) > Date() }
+    private var planned: [PlanBlock] { sync.plans.plan(for: dateKey).saved }
     private var displayedSnapshot: TrackerSnapshot? {
         if isToday, sync.snapshot.date == dateKey { return sync.snapshot }
         return historicalSnapshot?.date == dateKey ? historicalSnapshot : nil
@@ -33,7 +36,7 @@ struct TimelineView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    TrackerSectionHeader(title: "Timeline", detail: isToday ? "Today" : "Past day · view only")
+                    TrackerSectionHeader(title: "Timeline", detail: isToday ? "Today" : future ? "Plan only" : "Past day · view only")
                     dateControls
                     if let loadError {
                         VStack(alignment: .leading, spacing: 8) {
@@ -44,11 +47,15 @@ struct TimelineView: View {
                     if loading {
                         ProgressView("Loading day…").frame(maxWidth: .infinity)
                     }
-                    if let snapshot = displayedSnapshot {
+                    if displayedSnapshot != nil || !planned.isEmpty || future {
                         SwiftUI.TimelineView(.periodic(from: .now, by: 60)) { context in
-                            TimelineScaleView(entries: TimelineChartEntry.entries(snapshot: snapshot,
-                                healthSleep: displayedSleep, media: mediaSync.snapshot, now: context.date),
-                                now: context.date, date: dateKey, allowsEditing: isToday,
+                            let entries = displayedSnapshot.map { TimelineChartEntry.entries(snapshot: $0,
+                                healthSleep: displayedSleep, media: mediaSync.snapshot, now: context.date) } ?? []
+                            TimelineScaleView(entries: entries, planned: planned, planOnly: displayedSnapshot == nil,
+                                onPlan: {
+                                    navigation.planDate = selectedDate
+                                    navigation.selectedSection = .planner
+                                }, now: context.date, date: dateKey, allowsEditing: isToday,
                                 onSelectTask: { selectedTask = $0 }, onSelectGap: { showingGaps = true })
                         }
                         .id(dateKey)
@@ -68,6 +75,11 @@ struct TimelineView: View {
             .sheet(item: $selectedTask) { EditTaskView(task: $0) }
             .navigationDestination(isPresented: $showingGaps) { CoverageGapsDetailView(date: dateKey) }
             .refreshable { await loadDay(refreshCurrent: true) }
+            .onChange(of: navigation.timelinePlanDate, initial: true) { _, requested in
+                guard let requested else { return }
+                selectedDate = requested
+                navigation.timelinePlanDate = nil
+            }
             .task(id: dateKey) { await loadDay() }
         }
     }
@@ -77,12 +89,12 @@ struct TimelineView: View {
             Button { moveDay(-1) } label: {
                 Image(systemName: "chevron.left").frame(width: 44, height: 44)
             }.accessibilityLabel("Previous day")
-            DatePicker("Timeline date", selection: $selectedDate, in: ...Date(), displayedComponents: .date)
+            DatePicker("Timeline date", selection: $selectedDate, displayedComponents: .date)
                 .labelsHidden().datePickerStyle(.compact)
                 .accessibilityLabel("Timeline date")
             Button { moveDay(1) } label: {
                 Image(systemName: "chevron.right").frame(width: 44, height: 44)
-            }.disabled(isToday).accessibilityLabel("Next day")
+            }.accessibilityLabel("Next day")
             Spacer(minLength: 0)
             if !isToday {
                 Button("Today") { selectedDate = Date() }
@@ -93,7 +105,7 @@ struct TimelineView: View {
 
     private func moveDay(_ offset: Int) {
         guard let date = Calendar.current.date(byAdding: .day, value: offset, to: selectedDate) else { return }
-        selectedDate = min(date, Date())
+        selectedDate = date
     }
 
     @MainActor
@@ -107,6 +119,8 @@ struct TimelineView: View {
         historicalSleep = nil
 #endif
         loadError = nil
+        loading = false
+        guard !future else { return }
         loading = true
         defer { if requestID == token { loading = false } }
 
@@ -147,6 +161,10 @@ private enum TimelineLoadError: LocalizedError {
 
 private struct TimelineScaleView: View {
     let entries: [TimelineChartEntry]
+    let planned: [PlanBlock]
+    let planOnly: Bool
+    let onPlan: () -> Void
+    @State private var selectedPlan: UUID?
     let now: Date
     let date: String
     let allowsEditing: Bool
@@ -176,14 +194,33 @@ private struct TimelineScaleView: View {
                             .position(x: 48 + CGFloat(hour) / 24 * max(0, proxy.size.width - 58), y: 10)
                     }
                 }.frame(height: 22)
-                ForEach(lanes, id: \.self) { lane in laneView(lane) }
+                if !planned.isEmpty { planLane }
+                if !planOnly {
+                    ForEach(lanes, id: \.self) { lane in laneView(lane) }
+                }
                 HStack {
                     Spacer()
                     Text(isToday ? "Now \(Date.trackerTimeFormatter.string(from: now))" : date)
                         .font(.caption).foregroundStyle(TrackerStyle.accent)
                 }
             }
-            if let entry = selected {
+            if let block = planned.first(where: { $0.id == selectedPlan }) ?? (planOnly ? planned.first : nil) {
+                DashboardCard {
+                    HStack {
+                        Text("Planned · \(block.kind.label)").foregroundStyle(.secondary)
+                        Spacer()
+                        Button { stepPlan(block, -1) } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36) }
+                            .accessibilityLabel("Previous planned block")
+                        Button { stepPlan(block, 1) } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36) }
+                            .accessibilityLabel("Next planned block")
+                    }.buttonStyle(.plain)
+                    Text(block.title).font(.headline)
+                    Text("\(block.time) · \(TrackerTime.label(block.duration))").monospacedDigit()
+                    Button("Edit plan", action: onPlan).buttonStyle(.bordered)
+                }
+            } else if planOnly {
+                Button("Plan this day", action: onPlan).buttonStyle(.borderedProminent)
+            } else if let entry = selected {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
                         Text(entry.lane.title).font(.caption.weight(.semibold)).foregroundStyle(TrackerStyle.accent)
@@ -225,6 +262,65 @@ private struct TimelineScaleView: View {
         }
     }
 
+    private func stepPlan(_ current: PlanBlock, _ offset: Int) {
+        guard let index = planned.firstIndex(where: { $0.id == current.id }) else { return }
+        selectedPlan = planned[(index + offset + planned.count) % planned.count].id
+    }
+
+    private var planLane: some View {
+        HStack(spacing: 6) {
+            Text("Plan").font(.caption).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let unit = width / 1440
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.06)).padding(.vertical, 5)
+                    ForEach([0, 6, 12, 18, 24], id: \.self) { hour in
+                        Rectangle().fill(Color.secondary.opacity(0.08))
+                            .frame(width: 1, height: 34).offset(x: CGFloat(hour) / 24 * max(0, width - 1), y: 5)
+                    }
+                    ForEach(planned) { block in
+                        let x = CGFloat(block.start) * unit
+                        let w = min(max(CGFloat(block.duration) * unit, 3), width - x)
+                        let shape = RoundedRectangle(cornerRadius: min(5, w / 3))
+                        shape.fill(Color.gray.opacity(block.id == selectedPlan ? 0.4 : 0.19))
+                            .overlay(shape.strokeBorder(TrackerStyle.ink.opacity(0.68),
+                                style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [0.5, 3.2])))
+                            .frame(width: w, height: 28)
+                            .offset(x: x, y: 8)
+                            .help("\(block.title) · \(block.time)")
+                    }
+                    if isToday {
+                        Rectangle().fill(TrackerStyle.accent.opacity(0.55)).frame(width: 1, height: 44)
+                            .offset(x: CGFloat(currentMinute) * unit)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(coordinateSpace: .local) { point in
+                    let minute = Double(point.x / max(1, width)) * 1440
+                    let index = TrackerTime.timelineSelection(planned.map(\.range), minute: minute,
+                        selected: planned.firstIndex { $0.id == selectedPlan })
+                    if let index {
+                        selectedPlan = planned[index].id
+                    } else {
+                        // A five-minute block can be less than a point wide on iPhone.
+                        let nearest = planned.min { abs(Double($0.start + $0.end) / 2 - minute) < abs(Double($1.start + $1.end) / 2 - minute) }
+                        selectedPlan = nearest.flatMap { abs(Double($0.start + $0.end) / 2 - minute) * Double(width) / 1440 < 10 ? $0.id : nil }
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Plan, \(planned.count) blocks")
+                .accessibilityValue(planned.first(where: { $0.id == selectedPlan }).map { "\($0.title), \($0.time)" } ?? "")
+                .accessibilityAction { selectedPlan = planned.first?.id }
+                .accessibilityAdjustableAction { direction in
+                    if let block = planned.first(where: { $0.id == selectedPlan }) {
+                        stepPlan(block, direction == .increment ? 1 : -1)
+                    } else { selectedPlan = planned.first?.id }
+                }
+            }.frame(height: 44)
+        }
+    }
+
     private func laneView(_ lane: TimelineLane) -> some View {
         let members = entries.filter { $0.lane == lane }
         return HStack(spacing: 6) {
@@ -257,7 +353,7 @@ private struct TimelineScaleView: View {
                             }
                         }.allowsHitTesting(false)
                     }
-                    if let selected, selected.lane == lane {
+                    if selectedPlan == nil, let selected, selected.lane == lane {
                         entryMark(selected, width: width, outline: true)
                     }
                     if isToday {
@@ -270,6 +366,7 @@ private struct TimelineScaleView: View {
                     let minute = Double(point.x / max(width, 1)) * 1440
                     if let index = TrackerTime.timelineSelection(members.map { $0.startMinute..<$0.endMinute },
                         minute: minute, selected: members.firstIndex { $0.id == selectedID }) {
+                        selectedPlan = nil
                         selectedID = members[index].id
                     }
                 }
@@ -277,12 +374,14 @@ private struct TimelineScaleView: View {
                 .accessibilityLabel("\(lane.title), \(members.count) entries")
                 .accessibilityValue(selected.map { $0.lane == lane ? "\($0.title), \($0.timeRange)" : "" } ?? "")
                 .accessibilityAction {
+                    selectedPlan = nil
                     selectedID = members.first?.id
                 }
                 .accessibilityAdjustableAction { direction in
                     guard !members.isEmpty else { return }
                     let index = members.firstIndex { $0.id == selectedID } ?? 0
                     let delta = direction == .increment ? 1 : -1
+                    selectedPlan = nil
                     selectedID = members[(index + delta + members.count) % members.count].id
                 }
             }.frame(height: 44)

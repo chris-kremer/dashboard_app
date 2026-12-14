@@ -1,0 +1,291 @@
+import SwiftUI
+
+extension PlanKind {
+    var symbol: String {
+        switch self {
+        case .task: "checklist"
+        case .calendar: "calendar"
+        case .breakfast: "cup.and.saucer.fill"
+        case .lunch: "fork.knife"
+        case .dinner: "moon.stars.fill"
+        case .personal: "heart.fill"
+        case .rest: "leaf.fill"
+        case .custom: "plus"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .task: TrackerStyle.accent
+        case .calendar: TrackerStyle.life
+        case .breakfast, .lunch, .dinner: TrackerStyle.freeTime
+        case .personal, .rest: TrackerStyle.sleep
+        case .custom: TrackerStyle.ink
+        }
+    }
+}
+
+struct PlannerView: View {
+    @Environment(AppNavigation.self) private var navigation
+    @Environment(SyncController.self) private var sync
+
+    var body: some View {
+        @Bindable var navigation = navigation
+        let key = Date.trackerDateFormatter.string(from: navigation.planDate)
+        let plan = sync.plans.plan(for: key)
+        GeometryReader { proxy in
+            PlannerBoard(day: $navigation.planDate, plan: plan,
+                         tasks: plan.available(sync.snapshot.openTasks, on: key),
+                         compact: proxy.size.width < 720)
+                .id(ObjectIdentifier(plan))
+        }
+        .background(TrackerStyle.background)
+    }
+}
+
+struct PlannerBoard: View {
+    @Environment(AppNavigation.self) private var navigation
+    @Binding var day: Date
+    let plan: DayPlan
+    let tasks: [ScheduleItem]
+    let compact: Bool
+    @State private var showBlocks = false
+    @State private var editing: PlanBlock?
+    @State private var drag = PlanDrag()
+    @State private var issue: String?
+    @State private var importing = false
+    @State private var events: [PlanBlock] = []
+    @State private var importSheet = false
+    @State private var reveal: Int?
+
+    private var today: Bool { Calendar.current.isDateInToday(day) }
+    private var start: Int {
+        guard today, let minutes = TrackerTime.minute(Date.trackerTimeFormatter.string(from: .now)) else { return 480 }
+        return min(1435, (minutes + 4) / 5 * 5)
+    }
+
+    var body: some View {
+        VStack(spacing: compact ? 10 : 16) {
+            header
+            if plan.loadFailed {
+                Label("Couldn’t open this plan. The saved file has been left untouched.", systemImage: "exclamationmark.triangle")
+                Spacer()
+            } else if compact {
+                grid
+                tray
+            } else {
+                HStack(alignment: .top, spacing: 16) {
+                    grid
+                    tray.frame(minWidth: 236, idealWidth: 275, maxWidth: 305)
+                }
+            }
+        }
+        .padding(compact ? 12 : 20)
+        .trackerContentWidth(1280)
+        .foregroundStyle(TrackerStyle.ink)
+        .sheet(item: $editing) { initial in
+            PlanBlockEditor(initial: initial, plan: plan) { block in
+                plan.put(block)
+                reveal = block.start
+            }
+        }
+        .sheet(isPresented: $importSheet) {
+            CalendarPlanPicker(events: events) { chosen in
+                plan.addEvents(chosen)
+                reveal = chosen.first?.start
+            }
+        }
+        .alert("Day planner", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } })) {
+            Button("OK") { issue = nil }
+        } message: { Text(issue ?? "") }
+    }
+
+    private var header: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Day planner").font(.title2.bold()).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                if !compact { datePicker; Spacer(minLength: 0) }
+                Button { Task { await prefill() } } label: {
+                    if importing { ProgressView().controlSize(.small) }
+                    else if compact { Image(systemName: "calendar.badge.plus").frame(width: 34, height: 38) }
+                    else { Label("Prefill from Calendar", systemImage: "calendar.badge.plus").font(.subheadline.weight(.medium)) }
+                }
+                .buttonStyle(.plain).foregroundStyle(TrackerStyle.accent)
+                .accessibilityLabel("Prefill from Calendar").help("Choose events from Apple Calendar")
+                .disabled(importing || plan.loadFailed)
+                Button(action: save) {
+                    Label("Save plan", systemImage: "checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).frame(height: 38)
+                        .foregroundStyle(TrackerStyle.background)
+                        .background(TrackerStyle.accent, in: Capsule())
+                }
+                .buttonStyle(.plain).disabled(!plan.changed)
+                .opacity(plan.changed ? 1 : 0.9)
+                .keyboardShortcut("s", modifiers: .command)
+            }
+            if compact {
+                HStack {
+                    datePicker
+                    Spacer(minLength: 0)
+                    if !today { Button("Today") { day = .now }.buttonStyle(.plain).foregroundStyle(TrackerStyle.accent) }
+                }
+            }
+        }
+    }
+
+    private var datePicker: some View {
+        HStack(spacing: 6) {
+            Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 30, height: 32) }
+                .accessibilityLabel("Previous day")
+            DatePicker("Plan date", selection: $day, displayedComponents: .date)
+                .labelsHidden().datePickerStyle(.compact).fixedSize()
+            Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 30, height: 32) }
+                .accessibilityLabel("Next day")
+            if !today && !compact { Button("Today") { day = .now }.foregroundStyle(TrackerStyle.accent) }
+        }.buttonStyle(.plain)
+    }
+
+    private var grid: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(today ? "Today" : day.formatted(.dateTime.weekday(.wide)))
+                    .font(.headline).lineLimit(1)
+                Text("\(TrackerTime.label(plan.plannedMinutes)) planned")
+                    .font(.caption.weight(.medium)).foregroundStyle(TrackerStyle.accent)
+                Spacer(minLength: 0)
+                if plan.changed {
+                    Text("Draft").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                } else if !plan.saved.isEmpty {
+                    Label("Saved", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(TrackerStyle.accent)
+                }
+                Button { plan.undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 30, height: 34) }
+                    .buttonStyle(.plain).disabled(!plan.canUndo).accessibilityLabel("Undo change").help("Undo change")
+                Menu {
+                    Button("Add time block", systemImage: "plus") { add(.preset(.custom)) }
+                    if !plan.saved.isEmpty {
+                        Button("Show saved plan in Timeline", systemImage: "calendar.day.timeline.left") {
+                            navigation.timelinePlanDate = day
+                            navigation.selectedSection = .timeline
+                        }
+                    }
+                    Button("Jump to morning", systemImage: "sunrise") { reveal = 420 }
+                    Button("Jump to evening", systemImage: "sunset") { reveal = 1080 }
+                    if today { Button("Jump to now", systemImage: "clock") { reveal = start } }
+                    Divider()
+                    Button("Discard changes", systemImage: "arrow.counterclockwise") { plan.revert() }.disabled(!plan.changed)
+                } label: { Image(systemName: "ellipsis.circle") }
+#if os(macOS)
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+#endif
+                .fixedSize().accessibilityLabel("Plan options")
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            Divider()
+            PlannerGrid(plan: plan, drag: drag, today: today, initial: plan.blocks.first?.start ?? start,
+                        reveal: $reveal, edit: { editing = $0 })
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 20))
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+    }
+
+    private var tray: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Picker("Plan items", selection: $showBlocks) {
+                Text("To-dos (\(tasks.count))").tag(false)
+                Text("Time blocks").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+            Text(compact ? "Hold and drag onto the day, or tap to set a time." : "Drag onto the day or click to set a time.")
+                .font(.caption).foregroundStyle(.secondary)
+            if tasks.isEmpty && !showBlocks {
+                Label("No more open tasks", systemImage: "checkmark.circle")
+                    .foregroundStyle(TrackerStyle.accent).frame(maxWidth: .infinity, minHeight: 65)
+                if !compact { Spacer() }
+            } else if compact {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) { cards }
+                }.frame(height: 80)
+            } else {
+                ScrollView { LazyVStack(spacing: 8) { cards }.padding(.trailing, 4) }
+            }
+        }
+        .padding(compact ? 12 : 16)
+        .background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    @ViewBuilder private var cards: some View {
+        if showBlocks {
+            ForEach(PlanKind.presets, id: \.self) { kind in
+                card(.preset(kind), detail: nil)
+            }
+        } else {
+            ForEach(tasks) { task in
+                let block = PlanBlock.task(task, now: .now)
+                let subtitle = (task.estimateMinutes ?? 0) <= 0 ? "No estimate" : (task.date > Date.trackerDateFormatter.string(from: day) ? task.date : task.category)
+                card(block, detail: subtitle)
+            }
+        }
+    }
+
+    private func card(_ block: PlanBlock, detail: String?) -> some View {
+        let scale = CGFloat(min(180, block.duration))
+        return HStack(spacing: 9) {
+            Image(systemName: block.kind.symbol).font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(block.kind.tint)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(block.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                HStack(spacing: 5) {
+                    Text(TrackerTime.label(block.duration)).fontWeight(.semibold).foregroundStyle(block.kind.tint)
+                    if let detail, !detail.isEmpty {
+                        Text(detail).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.font(.caption)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "line.3.horizontal").font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 11)
+        .frame(width: compact ? 150 + scale * 0.85 : nil, height: compact ? 78 : 56 + scale * 0.7)
+        .frame(maxWidth: compact ? nil : .infinity, alignment: .leading)
+        .background(block.kind.tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 13))
+        .contentShape(Rectangle())
+        .onTapGesture { add(block) }
+        .planDrag(block, isNew: true, drag: drag, plan: plan)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+        .accessibilityAction { add(block) }
+    }
+
+    private func shift(_ days: Int) {
+        day = Calendar.current.date(byAdding: .day, value: days, to: day) ?? day
+    }
+
+    private func add(_ template: PlanBlock) {
+        var block = template.moved(to: plan.nextSlot(from: start, duration: template.duration))
+        block.id = UUID()
+        editing = block
+    }
+
+    private func save() {
+        do {
+            try plan.save()
+            NotificationCenter.default.post(name: .entrySaved, object: nil, userInfo: ["message": "Plan saved on this device"])
+        } catch { issue = "Couldn’t save your plan. Your edits are still here. \(error.localizedDescription)" }
+    }
+
+    @MainActor private func prefill() async {
+        let requested = day
+        importing = true
+        defer { importing = false }
+        do {
+            let imported = try await CalendarPlanReader.read(requested)
+            guard Calendar.current.isDate(day, inSameDayAs: requested) else { return }
+            let existing = Set(plan.blocks.filter { $0.kind == .calendar }.compactMap(\.sourceKey))
+            events = imported.filter { !existing.contains($0.sourceKey ?? "") }
+            if events.isEmpty {
+                issue = imported.isEmpty ? "No timed Calendar events on this day." : "All timed events are already in your plan."
+            } else { importSheet = true }
+        } catch { issue = error.localizedDescription }
+    }
+}

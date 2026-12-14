@@ -13,6 +13,7 @@ final class SyncController {
     static let shared = SyncController()
 
     let insights = InsightsHistory()
+    private(set) var plans: DayPlanBook
     private(set) var sessionStarts: [String: Date] = [:]
     var snapshot: TrackerSnapshot
     var healthSleep: HealthSleepEntry?
@@ -48,6 +49,7 @@ final class SyncController {
     init(cache: SharedCache = .shared, apiClient: TrackerAPIClient = .shared, settings: AppSettings = .shared,
          updateSleepReminder: @escaping (TrackerSnapshot) -> Void = SleepReminderScheduler.update) {
         self.cache = cache
+        plans = DayPlanBook(cache: cache, settings: settings)
         self.apiClient = apiClient
         self.settings = settings
         self.updateSleepReminder = updateSleepReminder
@@ -144,6 +146,7 @@ final class SyncController {
     }
 
     func reloadConnectionData() {
+        plans = DayPlanBook(cache: cache, settings: settings)
         connectionGeneration += 1
         refreshGeneration += 1
         isRefreshing = false

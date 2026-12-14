@@ -118,6 +118,7 @@ final class TrackerDashboardAppDelegate: NSObject, UIApplicationDelegate, UNUser
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        PlanReminders.handle(response)
         if NudgeNotifications.isReward(response.notification.request.content.userInfo) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 NudgeNotifications.presentRewardIfNeeded(response.notification.request.content.userInfo)

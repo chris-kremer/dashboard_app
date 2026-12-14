@@ -13,6 +13,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !settings.usesLocalTestData {
+                    Section("Day planner") { PlanAlertSettings() }
+                }
                 Section("Connection") {
                     LabeledContent("Status", value: settings.usesLocalTestData ? "Local test data" : "Backend configured")
                     NavigationLink {

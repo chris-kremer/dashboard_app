@@ -10,12 +10,19 @@ import WidgetKit
 @MainActor
 @Observable
 final class SyncController {
-    static let shared = SyncController()
+    static let shared = SyncController(planReminders: .shared)
 
     let insights = InsightsHistory()
     private(set) var plans: DayPlanBook
     private(set) var sessionStarts: [String: Date] = [:]
-    var snapshot: TrackerSnapshot
+    private let planReminders: PlanReminders?
+    var snapshot: TrackerSnapshot {
+        didSet {
+            if oldValue.date != snapshot.date || oldValue.schedule != snapshot.schedule || oldValue.openTasks != snapshot.openTasks {
+                planReminders?.refresh(self)
+            }
+        }
+    }
     var healthSleep: HealthSleepEntry?
     var syncState: SyncState
     var isRefreshing = false
@@ -47,7 +54,9 @@ final class SyncController {
     private let updateSleepReminder: (TrackerSnapshot) -> Void
 
     init(cache: SharedCache = .shared, apiClient: TrackerAPIClient = .shared, settings: AppSettings = .shared,
+         planReminders: PlanReminders? = nil,
          updateSleepReminder: @escaping (TrackerSnapshot) -> Void = SleepReminderScheduler.update) {
+        self.planReminders = planReminders
         self.cache = cache
         plans = DayPlanBook(cache: cache, settings: settings)
         self.apiClient = apiClient
@@ -93,6 +102,7 @@ final class SyncController {
             try cache.saveSyncState(syncState)
             reloadWidgets()
             updateSleepReminder(reminderSnapshot)
+            planReminders?.refresh(self)
             await refreshProjects()
         } catch {
             guard generation == refreshGeneration, !Task.isCancelled else { return }
@@ -147,6 +157,7 @@ final class SyncController {
 
     func reloadConnectionData() {
         plans = DayPlanBook(cache: cache, settings: settings)
+        planReminders?.refresh(self)
         connectionGeneration += 1
         refreshGeneration += 1
         isRefreshing = false

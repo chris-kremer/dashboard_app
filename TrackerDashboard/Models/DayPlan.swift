@@ -205,6 +205,25 @@ final class DayPlanBook {
     private var plans: [String: DayPlan] = [:]
     private let cache: SharedCache
     private let scope: String
+    private var indexed = false
+
+    /// Discover previously saved days once per connection, then reuse the in-memory
+    /// book. Unsaved changes must never move or cancel a notification.
+    func savedPlans(from today: String) -> [String: [PlanBlock]]? {
+        if !indexed {
+            let prefix = "plan-" + scope + "-"
+            guard let folder = cache.fileURL(prefix).map({ $0.deletingLastPathComponent() }) else { return nil }
+            if FileManager.default.fileExists(atPath: folder.path) {
+                guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
+                for file in files where file.hasPrefix(prefix) && file.hasSuffix(".json") {
+                    let day = String(file.dropFirst(prefix.count).dropLast(5))
+                    if day.count == 10 && day >= today { _ = plan(for: day) }
+                }
+            }
+            indexed = true
+        }
+        return plans.filter { $0.key >= today && !$0.value.saved.isEmpty }.mapValues(\.saved)
+    }
 
     init(cache: SharedCache, settings: AppSettings) {
         self.cache = cache

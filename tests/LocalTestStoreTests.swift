@@ -1,3 +1,4 @@
+import UserNotifications
 import Foundation
 import Security
 import LocalAuthentication
@@ -177,6 +178,72 @@ final class MemoryKeychain {
 struct LocalTestStoreTests {
     static func check(_ value: Bool, _ message: String) {
         precondition(value, message)
+    }
+
+    @MainActor
+    static func testPlanReminders(directory: URL) throws {
+        let suite = "plan-alerts-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let cache = SharedCache(directory: directory)
+        let book = DayPlanBook(cache: cache, settings: settings)
+        let day = "2026-10-29"
+        let tomorrow = "2026-10-30"
+        let now = Date.trackerDateFormatter.date(from: day)!.addingTimeInterval(9 * 3600)
+        var row = ScheduleItem(id: "one", rowNumber: 1, date: day, task: "Study", category: "Learning",
+                               estimateMinutes: 45, status: .open, taskId: "stable")
+        let block = PlanBlock.task(row, now: now).moved(to: 600)
+        let plan = book.plan(for: day)
+        plan.put(block)
+        func alerts(_ rows: [ScheduleItem] = []) -> [PlanReminder] {
+            PlanReminder.upcoming(book.savedPlans(from: day)!, rows: rows, now: now)
+        }
+        check(alerts().isEmpty, "Draft tasks never schedule alerts")
+        for kind in PlanKind.presets + [.calendar] {
+            plan.put(.preset(kind).moved(to: 720))
+        }
+        var past = block.moved(to: 539)
+        past.id = UUID()
+        past.sourceKey = "earlier"
+        plan.put(past)
+        try plan.save()
+        let first = alerts([row])
+        check(first.count == 1 && first[0].date == now.addingTimeInterval(3600), "Only future task starts get an alert")
+        let request = first[0].request
+        let trigger = request.trigger as? UNCalendarNotificationTrigger
+        check(trigger?.repeats == false && trigger?.dateComponents.hour == 10 && trigger?.dateComponents.day == 29 &&
+              request.content.body.contains("Study") && request.content.userInfo["planDate"] as? String == day,
+              "One-shot local calendar alert links to its plan and includes the task")
+        let other = UNNotificationRequest(identifier: "tracker.focus-estimate", content: UNMutableNotificationContent(), trigger: nil)
+        let unchanged = PlanReminder.changes(first, pending: [request, other])
+        check(unchanged.add.isEmpty && unchanged.remove.isEmpty, "Refreshing leaves identical requests and unrelated alerts alone")
+        for status in [TaskStatus.inProgress, .done, .cancelled] {
+            row.status = status
+            check(alerts([row]).isEmpty, "Running, completed and cancelled tasks suppress the alert")
+        }
+        row.status = .inProgress
+        row.stop = "08:40"
+        check(alerts([row]) == first, "A paused task can resume at the planned time")
+        plan.put(block.moved(to: 660))
+        check(alerts() == first, "Draft edits leave the saved alert alone")
+        try plan.save()
+        let moved = PlanReminder.changes(alerts(), pending: [request, other])
+        check(moved.remove.isEmpty && moved.add.count == 1 && moved.add[0].id == request.identifier &&
+              moved.add[0].date == now.addingTimeInterval(7200), "Resaving a move replaces the same request at its new time")
+        let next = book.plan(for: tomorrow)
+        next.put(block.moved(to: 480))
+        try next.save()
+        let reopened = DayPlanBook(cache: cache, settings: settings)
+        let rebuilt = PlanReminder.upcoming(reopened.savedPlans(from: day)!, rows: [], now: now)
+        check(rebuilt == alerts() && rebuilt.map(\.day) == [day, tomorrow], "Restore saved reminders across dates on relaunch")
+        plan.remove(block.id)
+        try plan.save()
+        let cleared = PlanReminder.changes(alerts(), pending: [request, other])
+        check(cleared.remove == [request.identifier] && cleared.add.map(\.day) == [tomorrow], "Removing today's block leaves tomorrow and focus alerts alone")
+        let disabled = PlanReminder.changes([], pending: [other, request])
+        check(disabled.remove == [request.identifier] && disabled.add.isEmpty, "Only plan alerts are cleared when disabled")
+        print("Saved plan start reminders, rescheduling, task status, and cancellation checks passed")
     }
 
     @MainActor
@@ -505,6 +572,7 @@ struct LocalTestStoreTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
         try testDayPlan(directory: directory)
         try testPlanningInvitation(directory: directory)
+        try testPlanReminders(directory: directory.appendingPathComponent("plan-alerts"))
         let store = LocalTestStore(directory: directory)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RejectNetwork.self]

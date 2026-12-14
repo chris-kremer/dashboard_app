@@ -15,6 +15,7 @@ sources=("${model_sources[@]}"
   TrackerDashboard/ViewModels/SyncController.swift
   TrackerDashboard/ViewModels/MediaSyncController.swift
   TrackerDashboard/Notifications/SleepReminderScheduler.swift
+  TrackerDashboard/Notifications/PlanReminders.swift
   TrackerDashboard/Views/TrackerStyle.swift
   TrackerDashboardWidgets/WidgetChrome.swift
   TrackerDashboardWidgets/TrackerWidgetModels.swift

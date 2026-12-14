@@ -10,6 +10,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !settings.usesLocalTestData {
+                    Section("Day planner") { PlanAlertSettings() }
+                }
                 Section("Health sleep sync") {
                     Toggle("Sync Health sleep between devices", isOn: $settings.syncHealthSleepEnabled)
                         .disabled(settings.usesLocalTestData)

@@ -25,11 +25,35 @@ extension PlanKind {
     }
 }
 
+struct PlanAlertSettings: View {
+    @Environment(SyncController.self) private var sync
+    @AppStorage(PlanReminders.preference) private var enabled = true
+
+    var body: some View {
+        Toggle("Notify me when planned tasks start", isOn: $enabled)
+            .onChange(of: enabled) { _, _ in PlanReminders.shared.refresh(sync) }
+        Text("One alert per to-do in a saved plan on this device. Tap it to open the plan.")
+            .font(.caption).foregroundStyle(.secondary)
+        if enabled, let warning = PlanReminders.shared.warning {
+            Label(warning, systemImage: "bell.slash").font(.caption).foregroundStyle(.orange)
+        }
+    }
+}
+
 struct DailyPlanningPrompt: View {
     @Environment(\.scenePhase) private var phase
     @Environment(AppNavigation.self) private var navigation
     @Environment(SyncController.self) private var sync
     @State private var visibleDay: String?
+
+    private func openReminder() {
+        guard phase == .active, let target = PlanReminders.shared.destination else { return }
+        PlanReminders.shared.destination = nil
+        visibleDay = nil
+        navigation.planDate = target.day
+        navigation.planReveal = target.minute
+        navigation.selectedSection = .planner
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,6 +76,8 @@ struct DailyPlanningPrompt: View {
             // Let the Mac restore its sidebar selection before deciding what to show.
             await Task.yield()
             guard !Task.isCancelled else { return }
+            PlanReminders.shared.refresh(sync)
+            openReminder()
             let now = Date()
             let day = Date.trackerDateFormatter.string(from: now)
             if visibleDay == day { return }
@@ -59,6 +85,7 @@ struct DailyPlanningPrompt: View {
                 && Calendar.current.isDate(navigation.planDate, inSameDayAs: now)
             visibleDay = sync.plans.shouldInviteOnOpening(now, alreadyPlanning: planningToday) ? day : nil
         }
+        .onChange(of: PlanReminders.shared.destination) { _, _ in openReminder() }
         .onChange(of: navigation.selectedSection) { _, _ in visibleDay = nil }
         .onChange(of: ObjectIdentifier(sync.plans)) { _, _ in visibleDay = nil }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in visibleDay = nil }
@@ -125,7 +152,7 @@ struct PlannerView: View {
         let key = Date.trackerDateFormatter.string(from: navigation.planDate)
         let plan = sync.plans.plan(for: key)
         GeometryReader { proxy in
-            PlannerBoard(day: $navigation.planDate, plan: plan,
+            PlannerBoard(day: $navigation.planDate, reveal: $navigation.planReveal, plan: plan,
                          tasks: plan.available(sync.snapshot.openTasks, on: key),
                          compact: proxy.size.width < 720)
                 .id(ObjectIdentifier(plan))
@@ -136,7 +163,9 @@ struct PlannerView: View {
 
 struct PlannerBoard: View {
     @Environment(AppNavigation.self) private var navigation
+    @Environment(SyncController.self) private var sync
     @Binding var day: Date
+    @Binding var reveal: Int?
     let plan: DayPlan
     let tasks: [ScheduleItem]
     let compact: Bool
@@ -147,7 +176,6 @@ struct PlannerBoard: View {
     @State private var importing = false
     @State private var events: [PlanBlock] = []
     @State private var importSheet = false
-    @State private var reveal: Int?
 
     private var today: Bool { Calendar.current.isDateInToday(day) }
     private var start: Int {
@@ -158,6 +186,9 @@ struct PlannerBoard: View {
     var body: some View {
         VStack(spacing: compact ? 10 : 16) {
             header
+            if let warning = PlanReminders.shared.warning, plan.saved.contains(where: { $0.kind == .task }) {
+                Label(warning, systemImage: "bell.slash").font(.caption).foregroundStyle(.orange)
+            }
             if plan.loadFailed {
                 Label("Couldn’t open this plan. The saved file has been left untouched.", systemImage: "exclamationmark.triangle")
                 Spacer()
@@ -361,6 +392,7 @@ struct PlannerBoard: View {
     private func save() {
         do {
             try plan.save()
+            PlanReminders.shared.refresh(sync)
             NotificationCenter.default.post(name: .entrySaved, object: nil, userInfo: ["message": "Plan saved on this device"])
         } catch { issue = "Couldn’t save your plan. Your edits are still here. \(error.localizedDescription)" }
     }

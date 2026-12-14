@@ -141,7 +141,11 @@ struct PlannerGrid: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drag.viewport = $0 }
 #endif
             .onAppear {
-                DispatchQueue.main.async { reader.scrollTo(max(0, initial / 60 - 1), anchor: UnitPoint(x: 0, y: 0.06)) }
+                DispatchQueue.main.async {
+                    let target = reveal ?? initial
+                    reader.scrollTo(max(0, target / 60 - 1), anchor: UnitPoint(x: 0, y: 0.06))
+                    reveal = nil
+                }
             }
             .onChange(of: reveal) { _, target in
                 guard let target else { return }

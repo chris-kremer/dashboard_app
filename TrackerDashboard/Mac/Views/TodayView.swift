@@ -37,6 +37,7 @@ enum TrackerSection: String, CaseIterable, Identifiable {
 final class AppNavigation {
     var selectedSection: TrackerSection = .today
     var planDate = Date()
+    var planReveal: Int?
     var timelinePlanDate: Date?
     var selectedTask: ScheduleItem?
     var showingCoverageGaps = false

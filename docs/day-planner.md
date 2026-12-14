@@ -15,6 +15,12 @@ In **Timeline**, the Plan row shows saved blocks in gray with dotted borders. Se
 
 Planning never starts a timer, records a meal, changes Calendar, completes a task, fills a logging gap or awards Day Score points. Log actual activity as usual.
 
+## Task start notifications
+
+**Settings → Day planner → Notify me when planned tasks start** is on by default for connected accounts. Allow Tracker notifications on the device where you saved the plan. Each upcoming to-do gets one local alert at its planned start with the task and time range. Tap to open Planner at that time. The alert never starts a timer. Calendar events, meals, breaks, custom blocks and drafts stay quiet.
+
+Save again to move or cancel alerts. Starting a task early, completing it or cancelling it suppresses its reminder when Tracker sees the update. A paused task can still get a reminder. Changes made elsewhere need to sync to the planning device first. Tracker queues the nearest starts, leaving room for other notifications, and updates the queue on launch, refresh and save. Turning the switch off clears pending planner alerts only.
+
 ## Checks
 
 Run `bash tests/run-local-test-store-tests.sh` for the isolated model and persistence checks. On a device, try a short task and a long task, two overlapping events, repeated imports, a move followed by Undo, a save and relaunch, and a second save after removal. Confirm that declining Calendar access leaves manual planning available.

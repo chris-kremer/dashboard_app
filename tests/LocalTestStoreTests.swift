@@ -180,6 +180,70 @@ struct LocalTestStoreTests {
         precondition(value, message)
     }
 
+    static func testPlanAutoFill(directory: URL) throws {
+        let day = Date.trackerDateFormatter.date(from: "2026-10-29")!
+        let now = day.addingTimeInterval(8 * 3600 + 60)
+        let file = directory.appendingPathComponent("auto-fill.json")
+        let plan = DayPlan(file: file)
+        func task(_ id: String, _ points: Int, _ minutes: Int?) -> ScheduleItem {
+            ScheduleItem(id: id, rowNumber: 1, date: "2026-10-29", task: id, category: "Work",
+                         priority: 1, estimateMinutes: minutes, adjustedPriority: points, status: .open, taskId: id)
+        }
+        func fill(_ tasks: [ScheduleItem], from: Int = 540, until: Int = 660, gap: Int = 5, budget: Int = 360) -> PlanAutoFill {
+            PlanAutoFill(day: day, plan: plan, tasks: tasks, from: from, until: until, gap: gap, budget: budget, now: now)
+        }
+        let meeting = PlanBlock(kind: .calendar, title: "Call", start: 605, duration: 20)
+        plan.put(meeting)
+        try plan.save()
+        let critical = task("Submit", 15, 25)
+        let deep = task("Focus", 12, 60)
+        var small = task("Admin", 2, 15)
+        small.priority = 10
+        let big = task("Too long", 25, 100)
+        let candidates = [small, critical, deep, big, critical]
+        let result = fill(candidates)
+        check(result.choices.map(\.task.task) == ["Focus", "Submit"] &&
+              result.choices.map(\.block.start) == [540, 630] && result.minutes == 85,
+              "Look ahead to keep the only long slot free, fit both priorities and honor calendar buffers")
+        check(result.omitted.count == 2 && !plan.changed && plan.blocks == [meeting], "Auto-fill preview is read-only and lists unplaced tasks")
+        let limited = fill(candidates, budget: 40)
+        check(limited.minutes == 40 && limited.choices.first?.task.id == critical.id, "Priority wins over raw rating and short work fills leftover budget")
+        plan.apply(result)
+        check(plan.changed && plan.saved == [meeting] && plan.blocks.count == 3 && plan.blocks.contains(meeting),
+              "Apply keeps existing blocks fixed and leaves saved reminders and Timeline alone")
+        check(fill(candidates).choices.isEmpty, "A second fill cannot repeat already placed work")
+        plan.undo()
+        check(!plan.changed && plan.blocks == [meeting], "An entire suggestion is a single undo")
+        var delayed = task("Snoozed", 30, 20)
+        delayed.delay = ISO8601DateFormatter.tracker.string(from: day.addingTimeInterval(9 * 3600 + 60 + 15))
+        var timed = task("Timed", 7, 25)
+        timed.plannedStart = "10:30"
+        timed.plannedStop = "10:55"
+        let constrained = fill([delayed, timed])
+        check(constrained.choices.map(\.block.start) == [545, 630], "Snoozes round up and time restrictions are respected")
+        delayed.delay = ISO8601DateFormatter.tracker.string(from: day.addingTimeInterval(86400))
+        timed.plannedStop = "10:50"
+        check(fill([delayed, timed]).choices.isEmpty, "Never shorten an estimate or schedule before a snooze ends")
+        var running = task("Running", 25, 60)
+        running.status = .inProgress
+        running.start = "07:55"
+        var done = task("Done", 19, 10)
+        done.status = .done
+        let fresh = fill([running, done, task("Unknown", 8, nil)], from: 360)
+        check(fresh.choices.count == 1 && fresh.choices[0].block.start == 540 && fresh.minutes == 30,
+              "Protect remaining running time, skip done tasks and assume half an hour for missing estimates")
+        check(fill([small], from: 400, until: 475).choices.isEmpty && fill([small], from: 680, until: 640).choices.isEmpty,
+              "Past and invalid windows produce no suggestion")
+        let future = PlanAutoFill(day: day.addingTimeInterval(86400), plan: plan, tasks: [small],
+                                  from: 400, until: 415, gap: 0, budget: 15, now: now)
+        check(future.choices.first?.block.start == 400, "Tomorrow's plan can start before the current clock time")
+        plan.put(.preset(.rest).moved(to: 550))
+        let edited = plan.blocks
+        plan.apply(result)
+        check(plan.blocks == edited, "A conflicting edit invalidates the whole proposal")
+        print("Planner auto-fill priority, feasibility, previews, time windows, and single undo checks passed")
+    }
+
     @MainActor
     static func testPlanReminders(directory: URL) throws {
         let suite = "plan-alerts-\(UUID())"
@@ -571,6 +635,7 @@ struct LocalTestStoreTests {
         try testReadingAllowance()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
         try testDayPlan(directory: directory)
+        try testPlanAutoFill(directory: directory)
         try testPlanningInvitation(directory: directory)
         try testPlanReminders(directory: directory.appendingPathComponent("plan-alerts"))
         let store = LocalTestStore(directory: directory)

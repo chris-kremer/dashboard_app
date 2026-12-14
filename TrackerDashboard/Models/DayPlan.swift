@@ -181,6 +181,18 @@ final class DayPlan {
         replace(copy)
     }
 
+    func apply(_ suggestion: PlanAutoFill) {
+        var next = blocks
+        for choice in suggestion.choices {
+            let block = choice.block
+            guard block.valid, !next.contains(where: {
+                $0.range.overlaps(block.range) || ($0.kind == .task && $0.sourceKey == block.sourceKey)
+            }) else { return }
+            next.append(block)
+        }
+        replace(next)
+    }
+
     func addEvents(_ events: [PlanBlock]) {
         var keys = Set(blocks.filter { $0.kind == .calendar }.compactMap(\.sourceKey))
         let new = events.filter { $0.kind == .calendar && $0.valid && keys.insert($0.sourceKey ?? $0.id.uuidString).inserted }

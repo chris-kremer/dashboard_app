@@ -170,6 +170,7 @@ struct PlannerBoard: View {
     let tasks: [ScheduleItem]
     let compact: Bool
     @State private var showBlocks = false
+    @State private var showingAutoFill = false
     @State private var editing: PlanBlock?
     @State private var drag = PlanDrag()
     @State private var issue: String?
@@ -209,6 +210,12 @@ struct PlannerBoard: View {
             PlanBlockEditor(initial: initial, plan: plan) { block in
                 plan.put(block)
                 reveal = block.start
+            }
+        }
+        .sheet(isPresented: $showingAutoFill) {
+            PlanAutoFillView(day: day, plan: plan) { suggestion in
+                plan.apply(suggestion)
+                reveal = suggestion.choices.first?.block.start
             }
         }
         .sheet(isPresented: $importSheet) {
@@ -319,8 +326,22 @@ struct PlannerBoard: View {
                 Text("To-dos (\(tasks.count))").tag(false)
                 Text("Time blocks").tag(true)
             }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-            Text(compact ? "Hold and drag onto the day, or tap to set a time." : "Drag onto the day or click to set a time.")
-                .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(compact ? "Hold to drag or tap to place." : "Drag or click to place.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if !showBlocks && Calendar.current.compare(day, to: .now, toGranularity: .day) != .orderedAscending {
+                    Button { showingAutoFill = true } label: {
+                        Label("Auto-fill", systemImage: "wand.and.stars")
+                            .font(.subheadline.weight(.semibold)).fixedSize()
+                            .padding(.horizontal, 10).frame(minHeight: 34)
+                            .foregroundStyle(TrackerStyle.accent)
+                            .background(TrackerStyle.soft, in: Capsule())
+                    }
+                    .buttonStyle(.plain).disabled(tasks.isEmpty)
+                    .help("Preview a plan based on adjusted priority and available time")
+                }
+            }
             if tasks.isEmpty && !showBlocks {
                 Label("No more open tasks", systemImage: "checkmark.circle")
                     .foregroundStyle(TrackerStyle.accent).frame(maxWidth: .infinity, minHeight: 65)

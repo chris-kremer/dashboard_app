@@ -15,6 +15,16 @@ In **Timeline**, the Plan row shows saved blocks in gray with dotted borders. Se
 
 Planning never starts a timer, records a meal, changes Calendar, completes a task, fills a logging gap or awards Day Score points. Log actual activity as usual.
 
+## Auto-fill
+
+In **Planner → To-dos**, choose **Auto-fill** for today or a future date. First place any breaks or meals and import any Calendar events that should stay clear. Auto-fill only sees the blocks on the grid. It does not read Calendar.
+
+Review the proposed times, adjust **From**, **Until**, **Max new work** or **Between blocks**, and expand **Left out** to see why tasks did not fit. The default window starts at 08:00 or the next five-minute mark today, whichever is later. It ends at 20:00, or 23:59 for late starts. The defaults allow up to six hours of new work and five minutes between blocks.
+
+The heuristic considers higher adjusted priority first, falling back to ordinary priority if needed. Earlier deadlines and shorter estimates break ties. It looks ahead one task to avoid using the only slot that fits another important job. It keeps existing blocks fixed, reserves the remaining estimate of active work, respects snoozes and task time constraints, and never splits or shortens a task to fit. A missing estimate uses an editable 30 minutes. The preview may leave usable gaps.
+
+Choose **Add to draft** to place the suggestions together. You can undo that whole step or edit individual blocks. **Save plan** updates Timeline and notifications.
+
 ## Task start notifications
 
 **Settings → Day planner → Notify me when planned tasks start** is on by default for connected accounts. Allow Tracker notifications on the device where you saved the plan. Each upcoming to-do gets one local alert at its planned start with the task and time range. Tap to open Planner at that time. The alert never starts a timer. Calendar events, meals, breaks, custom blocks and drafts stay quiet.

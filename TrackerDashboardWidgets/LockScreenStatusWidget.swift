@@ -11,9 +11,11 @@ struct LockScreenStatusWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TrackerWidgetProvider()) { entry in
             LockScreenStatusWidgetView(entry: entry)
-                .containerBackground(.background, for: .widget)
 #if os(macOS)
+                .containerBackground(TrackerStyle.surface, for: .widget)
                 .widgetURL(URL(string: "trackerdashboardmac://tasks"))
+#else
+                .containerBackground(.background, for: .widget)
 #endif
         }
         .configurationDisplayName("Tracker Status")
@@ -44,44 +46,34 @@ struct LockScreenStatusWidgetView: View {
 
     var body: some View {
 #if os(macOS)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Done").font(.subheadline.weight(.medium))
-                Spacer(minLength: 0)
-                Text("\(TrackerTime.label(completion.remainingMinutes)) left")
-                    .font(.system(size: 10, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .accessibilityLabel("Estimated time left: \(TrackerTime.label(completion.remainingMinutes))")
+        VStack(alignment: .leading, spacing: 6) {
+            WidgetHeading(title: "Tasks", icon: "checkmark.circle.fill")
+            HStack(spacing: 8) {
+                ZStack {
+                    Circle().stroke(TrackerStyle.soft, lineWidth: 5)
+                    Circle().trim(from: 0, to: completion.fraction)
+                        .stroke(TrackerStyle.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90)).widgetAccentable()
+                    Text("\(completion.percent)%").font(.system(size: 13, weight: .bold, design: .rounded))
+                }.frame(width: 49, height: 49).padding(3)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(completion.finished)/\(completion.total)").font(.system(size: 16, weight: .bold, design: .rounded))
+                    Text("finished").font(.system(size: 11)).foregroundStyle(.secondary)
+                }.lineLimit(1).minimumScaleFactor(0.7)
             }
-            Text("\(completion.percent)%")
-                .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
-                .minimumScaleFactor(0.8)
-                .lineLimit(1)
-            GeometryReader { proxy in
-                Capsule().fill(.secondary.opacity(0.15))
-                Capsule().fill(Color(red: 0.30, green: 0.47, blue: 0.37))
-                    .frame(width: max(0, proxy.size.width * completion.fraction))
-                    .widgetAccentable()
-            }
-            .frame(height: 7)
-            .accessibilityHidden(true)
-            Text("\(completion.finished)/\(completion.total) tasks")
-                .font(.caption)
-                .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            Text(topTask?.task ?? "No open tasks")
-                .font(.caption.weight(.semibold))
-                .lineLimit(2)
+            Text(topTask?.task ?? "No open tasks").font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Text("\(TrackerTime.label(completion.remainingMinutes)) left")
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
         }
+        .foregroundStyle(TrackerStyle.ink)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .combine)
 #else
         switch family {
         case .accessoryCircular:
             Gauge(value: completion.fraction, in: 0...1) {
-                Image(systemName: "chart.pie.fill")
+                Image(systemName: "checkmark").widgetAccentable()
             } currentValueLabel: {
                 Text("\(completion.percent)%")
             }
@@ -90,11 +82,12 @@ struct LockScreenStatusWidgetView: View {
             Text("\(completion.percent)% done")
         default:
             VStack(alignment: .leading) {
-                Text("\(completion.percent)% done")
-                    .font(.headline)
-                    .lineLimit(1)
-                Text("\(completion.finished)/\(completion.total) tasks")
-                    .font(.caption)
+                HStack {
+                    Text("\(completion.percent)% done").font(.headline).widgetAccentable()
+                    Spacer(minLength: 2)
+                    Text("\(completion.finished)/\(completion.total)").font(.caption.monospacedDigit())
+                }.lineLimit(1).minimumScaleFactor(0.75)
+                ProgressView(value: completion.fraction).widgetAccentable()
                 Text(topTask?.task ?? "No open tasks")
                     .font(.caption2)
                     .lineLimit(1)
@@ -106,18 +99,24 @@ struct LockScreenStatusWidgetView: View {
 }
 
 #if os(iOS)
+private enum ActivityStyle {
+    static let panel = Color(red: 0.085, green: 0.128, blue: 0.11)
+    static let accent = Color(red: 0.396, green: 0.882, blue: 0.686)
+    static let paused = Color(red: 1, green: 0.573, blue: 0.463)
+}
+
 struct TaskLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TaskLiveActivityAttributes.self) { context in
             TaskLiveActivityLockScreenView(state: context.state)
-                .activityBackgroundTint(Color.black.opacity(0.86))
-                .activitySystemActionForegroundColor(.white)
+                .activityBackgroundTint(ActivityStyle.panel)
+                .activitySystemActionForegroundColor(ActivityStyle.accent)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Image(systemName: islandIcon(for: context.state))
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(.mint)
+                        .foregroundStyle(ActivityStyle.accent)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if context.state.activeTasks.count == 1,
@@ -125,7 +124,7 @@ struct TaskLiveActivityWidget: Widget {
                         if task.isPaused {
                             Label("Paused", systemImage: "pause.fill")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(ActivityStyle.paused)
                         } else {
                             Text(task.startedAt, style: .timer)
                                 .font(.caption.monospacedDigit())
@@ -147,7 +146,7 @@ struct TaskLiveActivityWidget: Widget {
                 }
             } compactLeading: {
                 Image(systemName: compactIcon(for: context.state))
-                    .foregroundStyle(.mint)
+                    .foregroundStyle(ActivityStyle.accent)
             } compactTrailing: {
                 if context.state.activeTasks.count == 1,
                    let task = context.state.activeTasks.first {
@@ -168,9 +167,9 @@ struct TaskLiveActivityWidget: Widget {
                 }
             } minimal: {
                 Image(systemName: compactIcon(for: context.state))
-                    .foregroundStyle(.mint)
+                    .foregroundStyle(ActivityStyle.accent)
             }
-            .keylineTint(.mint)
+            .keylineTint(ActivityStyle.accent)
         }
     }
 
@@ -242,16 +241,16 @@ private struct TaskLiveActivityLockScreenView: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(task.task)
-                        .font(.headline)
+                        .font(.system(.headline, design: .rounded).bold())
                         .lineLimit(2)
                     Text(task.category.isEmpty ? "Uncategorized" : task.category)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(.mint)
+                        .foregroundStyle(ActivityStyle.accent)
                         .lineLimit(1)
                     if task.isPaused {
                         Label("Paused", systemImage: "pause.fill")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(ActivityStyle.paused)
                     }
                 }
 
@@ -265,7 +264,7 @@ private struct TaskLiveActivityLockScreenView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.circle)
-                    .tint(.orange)
+                    .tint(ActivityStyle.paused)
                     .accessibilityLabel("Resume \(task.task)")
                 } else {
                     Button(intent: StopTaskIntent(rowId: task.rowId)) {
@@ -275,7 +274,7 @@ private struct TaskLiveActivityLockScreenView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.circle)
-                    .tint(.orange)
+                    .tint(ActivityStyle.paused)
                     .accessibilityLabel("Pause \(task.task)")
                 }
 
@@ -286,7 +285,7 @@ private struct TaskLiveActivityLockScreenView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.circle)
-                .tint(.mint)
+                .tint(ActivityStyle.accent)
                 .accessibilityLabel("Finish \(task.task)")
             }
 
@@ -298,7 +297,7 @@ private struct TaskLiveActivityLockScreenView: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(multipleTasksTitle, systemImage: state.phase == .paused ? "pause.circle.fill" : "timer")
                 .font(.headline)
-                .foregroundStyle(state.phase == .paused ? Color.orange : Color.mint)
+                .foregroundStyle(state.phase == .paused ? ActivityStyle.paused : ActivityStyle.accent)
 
             ForEach(state.activeTasks.prefix(2)) { task in
                 TaskLiveCompactTaskRow(task: task)
@@ -321,7 +320,7 @@ private struct TaskLiveActivityLockScreenView: View {
         VStack(alignment: .leading, spacing: 9) {
             Label("Done. Pick what’s next", systemImage: "checkmark.circle.fill")
                 .font(.headline)
-                .foregroundStyle(.mint)
+                .foregroundStyle(ActivityStyle.accent)
 
             suggestionButtons
         }
@@ -385,23 +384,23 @@ private struct TaskLiveProgressView: View {
                estimate > 0 {
                 if let pausedAt = task.pausedAt {
                     ProgressView(value: min(max(pausedAt.timeIntervalSince(task.startedAt) / TimeInterval(estimate * 60), 0), 1))
-                        .tint(.orange)
+                        .tint(ActivityStyle.paused)
                 } else {
                     ProgressView(
                         timerInterval: task.startedAt...task.startedAt.addingTimeInterval(TimeInterval(estimate * 60)),
                         countsDown: false
                     )
-                    .tint(.mint)
+                    .tint(ActivityStyle.accent)
                 }
             } else {
                 ProgressView(value: 0)
-                    .tint(.mint)
+                    .tint(ActivityStyle.accent)
             }
 
             HStack {
                 if let pausedAt = task.pausedAt {
                     Text("\(elapsedLabel(from: task.startedAt, to: pausedAt)) paused")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ActivityStyle.paused)
                 } else {
                     Text(task.startedAt, style: .timer)
                         .monospacedDigit()
@@ -439,7 +438,7 @@ private struct TaskLiveCompactTaskRow: View {
                         Text("·")
                         if let pausedAt = task.pausedAt {
                             Text("\(elapsedLabel(from: task.startedAt, to: pausedAt)) paused")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(ActivityStyle.paused)
                         } else {
                             Text(task.startedAt, style: .timer)
                                 .monospacedDigit()
@@ -458,9 +457,9 @@ private struct TaskLiveCompactTaskRow: View {
                     Button(intent: StartTaskIntent(rowId: task.rowId)) {
                         Image(systemName: "play.fill")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(ActivityStyle.panel)
                             .frame(width: 34, height: 34)
-                            .background(Color.orange, in: Circle())
+                            .background(ActivityStyle.paused, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Resume \(task.task)")
@@ -468,9 +467,9 @@ private struct TaskLiveCompactTaskRow: View {
                     Button(intent: StopTaskIntent(rowId: task.rowId)) {
                         Image(systemName: "pause.fill")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(ActivityStyle.panel)
                             .frame(width: 34, height: 34)
-                            .background(Color.orange, in: Circle())
+                            .background(ActivityStyle.paused, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Pause \(task.task)")
@@ -479,9 +478,9 @@ private struct TaskLiveCompactTaskRow: View {
                 Button(intent: CompleteTaskIntent(rowId: task.rowId)) {
                     Image(systemName: "checkmark")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(ActivityStyle.panel)
                         .frame(width: 34, height: 34)
-                        .background(Color.mint, in: Circle())
+                        .background(ActivityStyle.accent, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Finish \(task.task)")
@@ -490,13 +489,13 @@ private struct TaskLiveCompactTaskRow: View {
             if let estimate = task.estimateMinutes, estimate > 0 {
                 if let pausedAt = task.pausedAt {
                     ProgressView(value: min(max(pausedAt.timeIntervalSince(task.startedAt) / TimeInterval(estimate * 60), 0), 1))
-                        .tint(.orange)
+                        .tint(ActivityStyle.paused)
                 } else {
                     ProgressView(
                         timerInterval: task.startedAt...task.startedAt.addingTimeInterval(TimeInterval(estimate * 60)),
                         countsDown: false
                     )
-                    .tint(.mint)
+                    .tint(ActivityStyle.accent)
                 }
             }
         }
@@ -526,7 +525,7 @@ private struct TaskLiveActivityIslandBottomView: View {
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .buttonBorderShape(.circle)
-                                .tint(.orange)
+                                .tint(ActivityStyle.paused)
                             } else {
                                 Button(intent: StopTaskIntent(rowId: task.rowId)) {
                                     Image(systemName: "pause.fill")
@@ -535,7 +534,7 @@ private struct TaskLiveActivityIslandBottomView: View {
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .buttonBorderShape(.circle)
-                                .tint(.orange)
+                                .tint(ActivityStyle.paused)
                             }
                             Button(intent: CompleteTaskIntent(rowId: task.rowId)) {
                                 Image(systemName: "checkmark")
@@ -544,7 +543,7 @@ private struct TaskLiveActivityIslandBottomView: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .buttonBorderShape(.circle)
-                            .tint(.mint)
+                            .tint(ActivityStyle.accent)
                         }
                     } else {
                         TaskLiveCompactTaskRow(task: task)
@@ -561,7 +560,7 @@ private struct TaskLiveActivityIslandBottomView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.bordered)
-                    .tint(.mint)
+                    .tint(ActivityStyle.accent)
                 }
             }
         }

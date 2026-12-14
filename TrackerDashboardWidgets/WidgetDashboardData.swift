@@ -59,6 +59,14 @@ struct WidgetDashboardData {
             freeTime: (snapshot.freeTime ?? []) + media.trackedFreeTimeTimelineEntries(on: snapshot.date),
             healthSleep: healthSleep, manualSleep: snapshot.sleep, now: now)
     }
+    func dayScore(localSleepScore: Int?) -> DayScore {
+        let analyzer = CoverageGapAnalyzer(date: snapshot.date, schedule: snapshot.coverageSchedule,
+            freeTime: (snapshot.freeTime ?? []) + media.trackedFreeTimeEntries(on: snapshot.date),
+            healthSleep: healthSleep, manualSleep: snapshot.sleep, now: now)
+        let shared = snapshot.healthSleep?.date == snapshot.date ? snapshot.healthSleep?.appleSleepScore : nil
+        return DayScore(coverage: analyzer, sleepScore: localSleepScore ?? shared)
+    }
+
     var loggedFraction: Double { min(1, Double(coverage.loggedMinutes) / Double(max(1, coverage.coverageEndMinute))) }
     var unloggedMinutes: Int { max(0, coverage.coverageEndMinute - coverage.loggedMinutes) }
     var sleepMinutes: Int? {
@@ -131,5 +139,18 @@ struct WidgetDashboardData {
         compact.taskSuggestions = nil
         compact.foodSuggestions = nil
         return compact
+    }
+}
+
+extension ScheduleItem {
+    func widgetRunning(at now: Date) -> Bool {
+        isOpenDisplayTask && stop == nil && (dateTime(from: start) ?? .distantFuture) <= now
+    }
+
+    func widgetProgress(at now: Date) -> Double? {
+        guard let estimate = sessionEstimateMinutes, estimate > 0,
+              let began = dateTime(from: start), began <= now else { return nil }
+        if readingProgress != nil { return Double(max(0, estimate - remainingEstimateMinutes(at: now))) / Double(estimate) }
+        return max(0, (dateTime(from: stop) ?? now).timeIntervalSince(began) / 60) / Double(estimate)
     }
 }

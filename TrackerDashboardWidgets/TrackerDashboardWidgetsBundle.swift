@@ -16,6 +16,7 @@ struct TrackerDashboardWidgetsBundle: WidgetBundle {
         QuickWinsWidget()
         DeepWorkWidget()
         DailyBriefWidget()
+        DayScoreWidget()
         TimeLeftWidget()
         FocusStatsWidget()
         DayBalanceWidget()

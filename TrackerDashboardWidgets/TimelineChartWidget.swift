@@ -23,7 +23,7 @@ struct TimelineChartWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TimelineChartProvider()) { entry in
             TimelineChartWidgetView(entry: entry)
-                .containerBackground(for: .widget) { TimelineWidgetBackground() }
+                .containerBackground(TrackerStyle.surface, for: .widget)
         }
         .configurationDisplayName(TimelineWidgetDestination.displayName)
         .description("Your whole day: sleep, tasks, life, media and unlogged gaps. Tap to open your timeline.")
@@ -39,7 +39,7 @@ struct TimelineChartWidgetEntry: TimelineEntry {
     let elapsedMinutes: Int
     let isAvailable: Bool
 
-    var loggedPercent: Int { min(100, Int(Double(trackedMinutes) / Double(max(1, elapsedMinutes)) * 100)) }
+    var loggedPercent: Int { min(100, Int((Double(trackedMinutes) / Double(max(1, elapsedMinutes)) * 100).rounded())) }
 
     static func make(snapshot: TrackerSnapshot, healthSleep: HealthSleepEntry?, media: MediaSnapshot, at date: Date) -> Self {
         let freeTime = (snapshot.freeTime ?? []) + media.trackedFreeTimeTimelineEntries(on: snapshot.date)
@@ -119,13 +119,6 @@ struct TimelineChartProvider: TimelineProvider {
     }
 }
 
-private struct TimelineWidgetBackground: View {
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        scheme == .dark ? Color(red: 0.082, green: 0.094, blue: 0.082) : Color(red: 0.965, green: 0.961, blue: 0.945)
-    }
-}
-
 struct TimelineChartWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: TimelineChartWidgetEntry
@@ -138,15 +131,11 @@ struct TimelineChartWidgetContent: View {
     let isLarge: Bool
     private let labelWidth: CGFloat = 39
     private var isToday: Bool { entry.snapshotDate == Date.trackerDateFormatter.string(from: entry.date) }
-    private var accent: Color { color(light: 0x426753, dark: 0xB4CEB2) }
+    private var accent: Color { TrackerStyle.accent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: isLarge ? 10 : 6) {
-            HStack {
-                Text("Timeline").font(.headline)
-                Spacer(minLength: 4)
-                Text(dayLabel).font(.caption2).foregroundStyle(.secondary)
-            }
+            WidgetHeading(title: "Timeline", icon: "calendar.day.timeline.left", detail: dayLabel)
             if entry.isAvailable {
             chart
             HStack {
@@ -166,6 +155,7 @@ struct TimelineChartWidgetContent: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             }
         }
+        .foregroundStyle(TrackerStyle.ink)
         .widgetURL(TimelineWidgetDestination.url)
     }
 
@@ -204,7 +194,7 @@ struct TimelineChartWidgetContent: View {
                         .accessibilityLabel("\(block.title), \(block.timeRange)")
                 }
                 ForEach(TimelineTaskSegment.segments(from: entry.blocks)) { segment in
-                    mark(title: segment.title, tint: accent.opacity(0.65 + min(Double(segment.priority), 8) / 8 * 0.35),
+                    mark(title: segment.title, tint: accent.opacity(segment.entries.count > 1 ? 1 : 0.78 + min(Double(segment.priority), 8) * 0.02),
                         start: segment.startMinute, end: segment.endMinute, lane: .tasks, isPoint: false,
                         width: width, rowHeight: rowHeight, axisHeight: axisHeight)
                         .accessibilityLabel("\(segment.title), \(segment.timeRange)")
@@ -231,12 +221,12 @@ struct TimelineChartWidgetContent: View {
                 .position(x: min(x, labelWidth + width - 4), y: y + rowHeight / 2)
         } else {
             let barWidth = min(max(2, CGFloat(upper - lower) / 1440 * width), max(0, width - (x - labelWidth)))
-            let barHeight = lane == .gaps ? (isLarge ? 7.0 : 4.0) : max(1, rowHeight - 6)
+            let barHeight = lane == .gaps ? (isLarge ? 7.0 : 4.0) : max(1, rowHeight - (isLarge ? 7 : 3))
             RoundedRectangle(cornerRadius: 3).fill(tint)
                 .overlay(alignment: .leading) {
                     if isLarge && barWidth >= 42 && lane != .gaps {
-                        Text(title).font(.system(size: 10, weight: .medium)).lineLimit(1)
-                            .foregroundStyle(lane == .tasks && scheme == .light ? .white : .primary)
+                        Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                            .foregroundStyle(scheme == .light ? Color.white : Color.black)
                             .padding(.horizontal, 4)
                     }
                 }
@@ -247,17 +237,12 @@ struct TimelineChartWidgetContent: View {
 
     private func tint(for kind: TimelineChartEntry.Kind) -> Color {
         switch kind {
-        case .sleep: color(light: 0xA39CBE, dark: 0xB8AFD0)
-        case .freeTime, .mediaFreeTime: color(light: 0xBF776D, dark: 0xDC9C91)
-        case .caffeine, .food: color(light: 0x829EAF, dark: 0x93AFC0)
+        case .sleep: TrackerStyle.sleep
+        case .freeTime, .mediaFreeTime: TrackerStyle.freeTime
+        case .caffeine, .food: TrackerStyle.life
         case .gap: Color.secondary.opacity(0.3)
         case .schedule: accent
         }
-    }
-
-    private func color(light: UInt32, dark: UInt32) -> Color {
-        let hex = scheme == .dark ? dark : light
-        return Color(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
     }
 }
 #endif

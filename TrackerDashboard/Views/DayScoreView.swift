@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct DayScoreView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showDetails = false
     let score: DayScore
 
@@ -32,31 +31,7 @@ struct DayScoreView: View {
         .sheet(isPresented: $showDetails) { DayScoreDetails(score: score) }
     }
 
-    private var dial: some View {
-        ZStack {
-            arc(0, score.loggedPoints, DayScore.loggedLimit, TrackerStyle.accent)
-            arc(35, score.taskPoints, DayScore.taskLimit, TrackerStyle.life)
-            arc(65, score.sleepPoints, DayScore.sleepLimit, TrackerStyle.sleep)
-            arc(85, score.workoutPoints, DayScore.workoutLimit, TrackerStyle.freeTime)
-            VStack(spacing: -2) {
-                Text("\(score.total)").font(.system(size: 30, weight: .bold, design: .rounded))
-                    .monospacedDigit().contentTransition(.numericText())
-                Text("of 100").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            }
-        }
-        .padding(5).frame(width: 98, height: 98)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: score)
-    }
-
-    private func arc(_ start: Int, _ value: Int, _ limit: Int, _ color: Color) -> some View {
-        let begin = CGFloat(start) / 100 + 0.006
-        let span = CGFloat(limit) / 100 - 0.012
-        return ZStack {
-            Circle().trim(from: begin, to: begin + span).stroke(color.opacity(0.16), lineWidth: 9)
-            Circle().trim(from: begin, to: begin + span * CGFloat(value) / CGFloat(limit))
-                .stroke(color.gradient, lineWidth: 9)
-        }.rotationEffect(.degrees(-90))
-    }
+    private var dial: some View { DayScoreDial(score: score) }
 
     private var points: some View {
         VStack(spacing: 8) {

@@ -2,126 +2,117 @@ import SwiftUI
 import WidgetKit
 import AppIntents
 
+#if !os(watchOS)
 struct TopTaskWidget: Widget {
     let kind = "TopTaskWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: TrackerWidgetProvider()) { entry in
+        StaticConfiguration(kind: kind, provider: DashboardWidgetProvider(option: .upNext)) { entry in
             TopTaskWidgetView(entry: entry)
-                .containerBackground(.background, for: .widget)
+                .containerBackground(TrackerStyle.soft, for: .widget)
+                .widgetURL(DashboardWidgetOption.upNext.url)
         }
         .configurationDisplayName("Top Task")
-        .description("Shows the top open tracker task.")
-#if os(watchOS)
-        .supportedFamilies([])
-#else
+        .description("Start, pause or finish your highest priority task.")
         .supportedFamilies([.systemSmall])
-#endif
     }
 }
 
 struct TopTaskWidgetView: View {
-    let entry: TrackerWidgetEntry
+    let entry: DashboardWidgetEntry
 
-    private var task: ScheduleItem? {
-        entry.snapshot.todayOpenTasks.first
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            WidgetHeading(title: "Top task", icon: "flag.fill")
+            if let data = entry.data {
+                if let task = data.snapshot.todayOpenTasks.first {
+                    Text(task.task).font(.system(size: 16, weight: .semibold))
+                        .lineLimit(2).minimumScaleFactor(0.82)
+                    TaskWidgetDetail(task: task, now: entry.date, compact: true)
+                    Spacer(minLength: 0)
+                    if let ratio = task.widgetProgress(at: entry.date) {
+                        WidgetMeter(fraction: ratio, color: ratio > 1 ? TrackerStyle.freeTime : TrackerStyle.accent)
+                    }
+                    WidgetTaskControls(task: task, now: entry.date, expanded: true)
+                } else {
+                    WidgetEmptyState(title: "No open tasks")
+                }
+            } else {
+                WidgetEmptyState(title: "Open Tracker to sync", icon: "arrow.triangle.2.circlepath")
+            }
+        }
+        .foregroundStyle(TrackerStyle.ink)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+struct TaskWidgetDetail: View {
+    let task: ScheduleItem
+    let now: Date
+    var compact = false
+
+    private var detail: String {
+        var items: [String] = []
+        if task.widgetRunning(at: now) { items.append("Running") }
+        else if task.status == .inProgress && task.stop != nil { items.append("Paused") }
+        if let estimate = task.sessionEstimateMinutes, estimate > 0 {
+            let left = task.remainingEstimateMinutes(at: now)
+            items.append(left > 0 ? TrackerTime.label(left) : "Estimate reached")
+        }
+        if (!compact || items.isEmpty) && !task.category.isEmpty { items.append(task.category) }
+        if !compact, let priority = task.priority { items.append("P\(priority)") }
+        return items.joined(separator: " · ")
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            if let task {
-                progressFill(for: task)
-            }
-            content
-        }
-        .padding()
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if let task {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(task.task)
-                    .font(.headline.weight(.semibold))
-                    .lineLimit(3)
-                    .minimumScaleFactor(0.82)
-                if let category = optional(task.category) {
-                    Text(category)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    widgetButton(systemImage: "play.fill", tint: .orange, intent: StartTaskIntent(rowId: task.id))
-                    widgetButton(systemImage: "stop.fill", tint: .blue, intent: StopTaskIntent(rowId: task.id))
-                    widgetButton(systemImage: "checkmark", tint: .green, intent: CompleteTaskIntent(rowId: task.id))
-                }
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.green)
-                Text("No open tasks")
-                    .font(.headline)
-                Spacer(minLength: 0)
-            }
-        }
-    }
-
-    private func widgetButton<I: AppIntent>(systemImage: String, tint: Color, intent: I) -> some View {
-        Button(intent: intent) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.bold))
-                .frame(width: 24, height: 24)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(tint)
-        .background(tint.opacity(0.14), in: Capsule())
-    }
-
-    @ViewBuilder
-    private func progressFill(for task: ScheduleItem) -> some View {
-        GeometryReader { proxy in
-            if let progress = progressState(for: task) {
-                phaseFill(color: .green, fraction: progress.greenFraction, width: proxy.size.width)
-                phaseFill(color: .yellow, fraction: progress.yellowFraction, width: proxy.size.width)
-                phaseFill(color: .orange, fraction: progress.orangeFraction, width: proxy.size.width)
-                phaseFill(color: .red, fraction: progress.redFraction, width: proxy.size.width)
-            }
-        }
-    }
-
-    private func phaseFill(color: Color, fraction: Double, width: CGFloat) -> some View {
-        Rectangle()
-            .fill(color.opacity(0.34))
-            .frame(width: width * fraction)
-            .frame(maxHeight: .infinity)
-    }
-
-    private func progressState(for task: ScheduleItem) -> (greenFraction: Double, yellowFraction: Double, orangeFraction: Double, redFraction: Double)? {
-        guard let estimate = task.sessionEstimateMinutes,
-              estimate > 0,
-              let startedAt = task.dateTime(from: task.start)
-        else {
-            return nil
-        }
-        let effectiveNow = task.dateTime(from: task.stop) ?? entry.date
-        let ratio = (task.readingProgress == nil ? max(0, effectiveNow.timeIntervalSince(startedAt) / 60) : Double(max(0, estimate - task.remainingEstimateMinutes(at: entry.date)))) / Double(estimate)
-        return (
-            phaseFraction(ratio),
-            phaseFraction(ratio - 1),
-            phaseFraction(ratio - 2),
-            phaseFraction(ratio - 3)
-        )
-    }
-
-    private func phaseFraction(_ value: Double) -> Double {
-        min(max(value, 0), 1)
-    }
-
-    private func optional(_ value: String) -> String? {
-        value.isEmpty ? nil : value
+        Text(detail).font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.9)
     }
 }
+
+/// Keep the active intent and its accessibility label together across all task sizes.
+struct WidgetTaskControls: View {
+    let task: ScheduleItem
+    let now: Date
+    @Environment(\.widgetRenderingMode) private var mode
+    var expanded = false
+    var finish = true
+    var size: CGFloat = 32
+
+    var body: some View {
+        let running = task.widgetRunning(at: now)
+        HStack(spacing: 6) {
+            if running {
+                Button(intent: StopTaskIntent(rowId: task.id)) {
+                    symbol("pause.fill", title: "Pause")
+                }.accessibilityLabel("Pause \(task.task)")
+            } else {
+                let action = task.stop == nil ? "Start" : "Resume"
+                Button(intent: StartTaskIntent(rowId: task.id)) {
+                    symbol("play.fill", title: action)
+                }.accessibilityLabel("\(action) \(task.task)")
+            }
+            if finish {
+                Button(intent: CompleteTaskIntent(rowId: task.id)) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: size * 0.73, weight: .medium))
+                        .foregroundStyle(TrackerStyle.accent).widgetAccentable()
+                        .frame(width: size, height: size).contentShape(Rectangle())
+                }.accessibilityLabel("Finish \(task.task)")
+            }
+        }.buttonStyle(.plain)
+    }
+
+    private func symbol(_ image: String, title: String) -> some View {
+        let filled = expanded && mode == .fullColor
+        return HStack(spacing: 4) {
+            Image(systemName: image).font(.system(size: 11, weight: .bold))
+            if expanded { Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8) }
+        }
+        .frame(minWidth: size, maxWidth: expanded ? .infinity : size, minHeight: size)
+        .foregroundStyle(filled ? TrackerStyle.background : TrackerStyle.accent)
+        .widgetAccentable()
+        .background(mode == .fullColor ? (filled ? TrackerStyle.accent : TrackerStyle.soft) : Color.primary.opacity(0.13), in: Capsule())
+    }
+}
+#endif

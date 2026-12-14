@@ -370,6 +370,9 @@ final class SyncController {
         scores[date] = share ? nil : value
         try cache.saveSleepScores(scores)
         localSleepScores = scores
+#if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+#endif
     }
 
     func importHealthWorkouts(date: String = Date.trackerDateFormatter.string(from: Date())) async -> Bool {

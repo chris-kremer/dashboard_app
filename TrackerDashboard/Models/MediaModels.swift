@@ -246,3 +246,71 @@ struct MediaTimelineUsageSession {
     var end: Date
     var attentionSeconds: Int
 }
+
+extension MediaSnapshot {
+    func trackedFreeTimeEntries(on date: String) -> [FreeTimeEntry] {
+        if let sessions {
+            let grouped = Dictionary(grouping: sessions.filter { $0.date == date }, by: \.source)
+            return grouped.compactMap { source, sessions in
+                let seconds = uniqueUsageSeconds(sessions)
+                guard seconds > 0 else { return nil }
+                return FreeTimeEntry(
+                    id: "media-\(source.rawValue)-\(date)",
+                    date: date,
+                    label: source == .youtube ? "YouTube" : "X feed",
+                    durationMinutes: Int((Double(seconds) / 60).rounded()),
+                    time: nil,
+                    start: sessions.map(\.startedAt).min().map(Date.trackerTimeFormatter.string(from:)),
+                    end: nil
+                )
+            }
+            .sorted { $0.label < $1.label }
+        }
+        let grouped = Dictionary(grouping: events.filter { $0.date == date }, by: \.source)
+        return grouped.compactMap { source, events in
+            let totalSeconds = uniqueUsageSeconds(events: events)
+            guard totalSeconds > 0 else { return nil }
+            return FreeTimeEntry(
+                id: "media-\(source.rawValue)-\(date)",
+                date: date,
+                label: source == .youtube ? "YouTube" : "X feed",
+                durationMinutes: Int((Double(totalSeconds) / 60).rounded()),
+                time: nil,
+                start: events.map(\.timestamp).min().map(Date.trackerTimeFormatter.string(from:)),
+                end: nil
+            )
+        }
+        .sorted { $0.label < $1.label }
+    }
+
+    func uniqueUsageSeconds(_ sessions: [CloudMediaSession]) -> Int {
+        uniqueUsageSeconds(sessions.map { ($0.startedAt, $0.endedAt) })
+    }
+
+    func uniqueUsageSeconds(events: [MediaEvent]) -> Int {
+        let intervals = Dictionary(grouping: events, by: \.source)
+            .values
+            .flatMap { usageSessions(for: $0) }
+            .map { ($0.start, $0.end) }
+        return uniqueUsageSeconds(intervals)
+    }
+
+    private func uniqueUsageSeconds(_ intervals: [(start: Date, end: Date)]) -> Int {
+        let sorted = intervals
+            .filter { $0.end > $0.start }
+            .sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+
+        var merged: [(start: Date, end: Date)] = []
+        for interval in sorted {
+            guard let previous = merged.last, interval.start <= previous.end else {
+                merged.append(interval)
+                continue
+            }
+            merged[merged.count - 1].end = max(previous.end, interval.end)
+        }
+
+        return merged.reduce(0) { total, interval in
+            total + max(0, Int(interval.end.timeIntervalSince(interval.start)))
+        }
+    }
+}

@@ -11,34 +11,6 @@ extension View {
     }
 }
 
-enum TrackerStyle {
-    static let background = adaptive(0xF6F5F1, 0x151815)
-    static let surface = adaptive(0xFFFFFF, 0x222722)
-    static let ink = adaptive(0x25322E, 0xEDF1E9)
-    static let accent = adaptive(0x08764F, 0x65E1AF)
-    static let soft = adaptive(0xE0F2E9, 0x193B31)
-    static let freeTime = adaptive(0xE4633D, 0xFF9276)
-    static let sleep = adaptive(0x7955E7, 0xB89BFF)
-    static let life = adaptive(0x3086CB, 0x65BCFF)
-
-    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
-        func components(_ hex: UInt32) -> (CGFloat, CGFloat, CGFloat) {
-            (CGFloat((hex >> 16) & 255) / 255, CGFloat((hex >> 8) & 255) / 255, CGFloat(hex & 255) / 255)
-        }
-#if os(iOS)
-        return Color(uiColor: UIColor { traits in
-            let (r, g, b) = components(traits.userInterfaceStyle == .dark ? dark : light)
-            return UIColor(red: r, green: g, blue: b, alpha: 1)
-        })
-#else
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            let (r, g, b) = components(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light)
-            return NSColor(red: r, green: g, blue: b, alpha: 1)
-        })
-#endif
-    }
-}
-
 struct TrackerSectionHeader: View {
     let title: String
     var detail: String = ""

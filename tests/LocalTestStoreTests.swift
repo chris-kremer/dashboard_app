@@ -975,7 +975,8 @@ struct LocalTestStoreTests {
         let cache = SharedCache(directory: directory)
         let defaults = UserDefaults(suiteName: "score-\(UUID())")!
         let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
-        let sync = SyncController(cache: cache, settings: settings, updateSleepReminder: { _ in })
+        let api = TrackerAPIClient(settings: settings, testStore: LocalTestStore(directory: directory), usesTestData: true)
+        let sync = SyncController(cache: cache, apiClient: api, settings: settings, updateSleepReminder: { _ in })
         let key = sync.snapshot.date
         try await sync.saveSleepScore(91, date: key, share: false)
         check(cache.loadSleepScores()[key] == 91 && sync.snapshot.sleep == nil && !sync.canShareScore(on: key),
@@ -1233,6 +1234,16 @@ struct LocalTestStoreTests {
         var snapshot = TrackerSnapshot(serverTime: now, date: day, schedule: [done, running, paused, quick, delayed, deep, future, old, duplicate],
             openTasks: [running, paused, quick, delayed, deep, future, old, duplicate], caffeine: [], caffeineOptions: [], food: [], sleep: nil, freeTime: [])
         let data = WidgetDashboardData(snapshot: snapshot, now: now)
+        check(running.widgetRunning(at: now) && !paused.widgetRunning(at: now) && !quick.widgetRunning(at: now),
+              "Widget controls distinguish active work from stopped or unstarted tasks")
+        check(paused.widgetProgress(at: now) == 1.0 / 3 && paused.widgetProgress(at: now.addingTimeInterval(600)) == 1.0 / 3,
+              "Widget progress stays at ten minutes for a paused half-hour task")
+        check(running.widgetProgress(at: now) == 2.0 / 3 && quick.widgetProgress(at: now) == nil,
+              "Only started tasks show progress against their estimate")
+        let today = CoverageGapAnalyzer(date: day, schedule: snapshot.coverageSchedule, freeTime: [],
+                                        healthSleep: nil, manualSleep: nil, now: now)
+        check(data.dayScore(localSleepScore: nil) == DayScore(coverage: today, sleepScore: nil),
+              "Day Score widget matches Today with default sleep and overlapping work")
         check(data.open.count == 5 && data.running.map(\.task) == ["Current"], "Widget dashboard deduplicates today's work and excludes stale/future running tasks")
         check(data.ready.first?.task == "Long" && !data.ready.contains { ["Current", "Later", "Tomorrow", "Stale running row"].contains($0.task) }, "Next-task choices respect priority, snoozes, running state and scheduled date")
         check(data.quickWins.map(\.task) == ["Small"] && data.deepWork.map(\.task) == ["Long"], "Quick/deep choices use remaining time and never treat unknown estimates as quick wins")
@@ -1251,6 +1262,11 @@ struct LocalTestStoreTests {
         check(WidgetDashboardData(snapshot: snapshot, now: now).sleepMinutes == 450, "Sleep widget supports the manual sleep log")
         let sleep = HealthSleepEntry(date: day, intervals: [HealthSleepInterval(id: "sample", start: now.addingTimeInterval(-8 * 3600), end: now)], source: "healthkit", syncedAt: now)
         check(WidgetDashboardData(snapshot: snapshot, now: now, healthSleep: sleep).sleepMinutes == 480, "Sleep widget prefers current synced Health sleep")
+        snapshot.healthSleep = sleep
+        snapshot.healthSleep?.appleSleepScore = 86
+        let scored = WidgetDashboardData(snapshot: snapshot, now: now)
+        check(scored.dayScore(localSleepScore: nil).sleepValue == 86 && scored.dayScore(localSleepScore: 93).sleepValue == 93,
+              "Day Score widget uses the saved local score before the synced score")
     }
 
     static func testStatusWidgetCompletion() {

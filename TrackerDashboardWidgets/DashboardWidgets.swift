@@ -31,8 +31,8 @@ enum DashboardWidgetOption: String, CaseIterable {
         case .deepWork: "Ready tasks with at least 30 estimated minutes left for a longer focus session."
         case .dailyBrief: "A dashboard of current work, your next task, progress, and time left."
         case .timeLeft: "Today's remaining workload, running tasks, and estimates at a glance."
-        case .focusStats: "Actual productive time, completed tasks, and remaining work."
-        case .dayBalance: "See how much of your day is logged, including ongoing tasks and sleep."
+        case .focusStats: "Productive time, completed tasks and remaining work, with Day Score in the medium size."
+        case .dayBalance: "Compare your Day Score with time logged, including ongoing tasks and sleep."
         case .categoryMix: "See where your productive time went, without double-counting overlapping work."
         case .sleepSummary: "Last night's synced sleep, wake time, and today's task load."
         }
@@ -54,11 +54,18 @@ enum DashboardWidgetOption: String, CaseIterable {
     }
     var families: [WidgetFamily] {
         switch self {
+#if os(iOS)
+        case .dayScore: [.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular]
+#endif
         case .focusNow: [.systemSmall, .systemMedium, .systemLarge]
         case .upNext, .dailyBrief, .dayBalance, .categoryMix: [.systemMedium, .systemLarge]
         default: [.systemSmall, .systemMedium]
         }
     }
+    func showsScoreBadge(in family: WidgetFamily) -> Bool {
+        self == .dayBalance || (self == .focusStats && family == .systemMedium)
+    }
+
     var destination: String {
         switch self {
         case .focusStats, .categoryMix: "insights"
@@ -121,21 +128,23 @@ struct DashboardWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> DashboardWidgetEntry { .sample() }
     func getSnapshot(in context: Context, completion: @escaping (DashboardWidgetEntry) -> Void) {
         if context.isPreview { completion(.sample()); return }
-        Task { completion(await load().first!) }
+        Task { completion(await load(family: context.family).first!) }
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<DashboardWidgetEntry>) -> Void) {
         Task {
-            let entries = await load()
+            let entries = await load(family: context.family)
             let first = entries[0]
             let interval = min(300, first.snapshot?.refreshInterval(configuredMinutes: AppSettings.shared.refreshIntervalMinutes, now: first.date) ?? 300)
             completion(Timeline(entries: entries, policy: .after(first.date.addingTimeInterval(interval))))
         }
     }
-    private func load() async -> [DashboardWidgetEntry] {
+    private func load(family: WidgetFamily) async -> [DashboardWidgetEntry] {
         let snapshot = await WidgetSnapshotLoader.shared.loadAvailableSnapshot().map(WidgetDashboardData.timelineSnapshot)
         let now = Date(), sleep = SharedCache.shared.loadHealthSleep(), media = SharedCache.shared.loadMediaSnapshot()
-        let score = (option == .dayScore || option == .dailyBrief) ? snapshot.flatMap { SharedCache.shared.loadSleepScores()[$0.date] } : nil
-        return WidgetDashboardData.entryDates(snapshot: snapshot, now: now, horizonMinutes: option == .categoryMix ? 120 : 30).map {
+        let showsScore = option == .dayScore || option == .dailyBrief || option.showsScoreBadge(in: family)
+        let score = showsScore ? snapshot.flatMap { SharedCache.shared.loadSleepScores()[$0.date] } : nil
+        return WidgetDashboardData.entryDates(snapshot: snapshot, now: now,
+            horizonMinutes: option == .categoryMix ? 120 : 30, showsScore: showsScore).map {
             DashboardWidgetEntry(date: $0, snapshot: snapshot, healthSleep: sleep, media: media, localSleepScore: score)
         }
     }
@@ -187,8 +196,62 @@ struct DashboardWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let option: DashboardWidgetOption
     let entry: DashboardWidgetEntry
-    var body: some View { DashboardWidgetContent(option: option, entry: entry, family: family) }
+    var body: some View {
+#if os(iOS)
+        if family == .accessoryCircular || family == .accessoryRectangular {
+            LockScreenDayScore(score: entry.data?.dayScore(localSleepScore: entry.localSleepScore),
+                               circular: family == .accessoryCircular)
+                .privacySensitive()
+        } else {
+            DashboardWidgetContent(option: option, entry: entry, family: family)
+        }
+#else
+        DashboardWidgetContent(option: option, entry: entry, family: family)
+#endif
+    }
 }
+
+#if os(iOS)
+private struct LockScreenDayScore: View {
+    let score: DayScore?
+    let circular: Bool
+
+    var body: some View {
+        if let score {
+            if circular {
+                Gauge(value: Double(score.total), in: 0...100) {
+                    Text("Day")
+                } currentValueLabel: {
+                    Text("\(score.total)").monospacedDigit()
+                }
+                .gaugeStyle(.accessoryCircular)
+                .accessibilityLabel("Day Score")
+                .accessibilityValue("\(score.total) out of 100")
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text("Day Score").widgetAccentable()
+                        Spacer(minLength: 3)
+                        Text("\(score.total)/100").monospacedDigit()
+                    }.font(.headline)
+                    ProgressView(value: Double(score.total), total: 100).widgetAccentable()
+                        .accessibilityHidden(true)
+                    Text("\(score.loggedPercent)% logged · \(score.taskPoints) task pts").font(.caption)
+                }
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .accessibilityElement(children: .combine)
+            }
+        } else if circular {
+            Image(systemName: "arrow.triangle.2.circlepath").accessibilityLabel("Open Tracker to sync Day Score")
+        } else {
+            VStack(alignment: .leading) {
+                Text("Day Score").font(.headline)
+                Text("Open Tracker to sync").font(.caption)
+            }
+        }
+    }
+}
+#endif
 
 struct DashboardWidgetContent: View {
     let option: DashboardWidgetOption
@@ -209,8 +272,9 @@ struct DashboardWidgetContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: large ? 12 : 7) {
-            header
-            if let data = entry.data {
+            let data = entry.data
+            header(data)
+            if let data {
                 switch option {
                 case .dayScore: scoreSummary(data.dayScore(localSleepScore: entry.localSleepScore))
                 case .focusNow: focus(data)
@@ -232,9 +296,27 @@ struct DashboardWidgetContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var header: some View {
-        WidgetHeading(title: option.title, icon: option.symbol, color: headingColor,
-                      detail: small ? nil : entry.date.formatted(.dateTime.weekday(.abbreviated).day()))
+    @ViewBuilder private func header(_ data: WidgetDashboardData?) -> some View {
+        if option.showsScoreBadge(in: family), let data {
+            let score = data.dayScore(localSleepScore: entry.localSleepScore)
+            HStack(spacing: 6) {
+                WidgetHeading(title: option.title, icon: option.symbol, color: headingColor)
+                HStack(spacing: 5) {
+                    Text("Day Score").font(.system(size: 11, weight: .medium))
+                    Text("\(score.total)/100").font(.system(size: 12, weight: .bold, design: .rounded)).monospacedDigit()
+                }
+                .foregroundStyle(accent).widgetAccentable()
+                .lineLimit(1).minimumScaleFactor(0.85)
+                .padding(.horizontal, 9).frame(height: 22)
+                .background(accent.opacity(0.11), in: Capsule())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Day Score, \(score.total) out of 100")
+                .privacySensitive()
+            }
+        } else {
+            WidgetHeading(title: option.title, icon: option.symbol, color: headingColor,
+                          detail: small ? nil : entry.date.formatted(.dateTime.weekday(.abbreviated).day()))
+        }
     }
 
     private func scoreSummary(_ score: DayScore) -> some View {

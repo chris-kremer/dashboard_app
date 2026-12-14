@@ -1258,6 +1258,14 @@ struct LocalTestStoreTests {
         check(WidgetDashboardData(snapshot: snapshot, now: now.addingTimeInterval(86400)).running.isEmpty, "Yesterday's cached task cannot appear as a current running session")
         snapshot.schedule = [done]; snapshot.openTasks = []
         check(WidgetDashboardData.entryDates(snapshot: snapshot, now: now) == [now], "Idle widgets do not generate unnecessary minute entries")
+        let idleDates = WidgetDashboardData.entryDates(snapshot: snapshot, now: now, showsScore: true)
+        check(idleDates.count == 7 && idleDates.last == now.addingTimeInterval(1800),
+              "Idle score widgets update locally every five minutes")
+        let idleScores = idleDates.map { WidgetDashboardData(snapshot: snapshot, now: $0).dayScore(localSleepScore: nil) }
+        check(idleScores.last!.loggedPercent < idleScores.first!.loggedPercent,
+              "Day Score projections account for time passing while idle")
+        check(WidgetDashboardData.entryDates(snapshot: snapshot, now: late, showsScore: true) == [late],
+              "Idle scores never project yesterday's data into tomorrow")
         snapshot.sleep = SleepEntry(date: day, sleepHours: 7.5, alarmTime: nil, oversleptHours: nil, sleepStart: "23:30", plannedWake: nil, actualWake: "07:00")
         check(WidgetDashboardData(snapshot: snapshot, now: now).sleepMinutes == 450, "Sleep widget supports the manual sleep log")
         let sleep = HealthSleepEntry(date: day, intervals: [HealthSleepInterval(id: "sample", start: now.addingTimeInterval(-8 * 3600), end: now)], source: "healthkit", syncedAt: now)

@@ -120,12 +120,16 @@ struct WidgetDashboardData {
     }
 
     /// Project a cached snapshot forward without extra network requests.
-    static func entryDates(snapshot: TrackerSnapshot?, now: Date, horizonMinutes: Int = 30) -> [Date] {
-        guard let snapshot, snapshot.date == Date.trackerDateFormatter.string(from: now),
-              !WidgetDashboardData(snapshot: snapshot, now: now).running.isEmpty else { return [now] }
+    static func entryDates(snapshot: TrackerSnapshot?, now: Date, horizonMinutes: Int = 30,
+                           showsScore: Bool = false) -> [Date] {
+        guard let snapshot, snapshot.date == Date.trackerDateFormatter.string(from: now) else { return [now] }
+        // Elapsed time affects the logged fraction even when no task is running.
+        let idle = WidgetDashboardData(snapshot: snapshot, now: now).running.isEmpty
+        if idle && !showsScore { return [now] }
         let startOfDay = Calendar.current.startOfDay(for: now)
         let minute = floor(now.timeIntervalSince(startOfDay) / 60)
-        return [now] + (1...max(1, min(120, horizonMinutes))).compactMap { offset in
+        let step = idle ? 5 : 1
+        return [now] + stride(from: step, through: max(1, min(120, horizonMinutes)), by: step).compactMap { offset in
             let date = startOfDay.addingTimeInterval((minute + Double(offset)) * 60)
             return Date.trackerDateFormatter.string(from: date) == snapshot.date ? date : nil
         }

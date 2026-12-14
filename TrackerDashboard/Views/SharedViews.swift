@@ -11,6 +11,107 @@ extension View {
     }
 }
 
+/// Keep presentations attached to the menu, not to its transient buttons.
+struct ReadingMenu<Actions: View>: View {
+    @Environment(SyncController.self) private var sync
+    let task: ScheduleItem
+    var showTitle = false
+    @ViewBuilder let actions: () -> Actions
+    @State private var confirmingFinish = false
+    @State private var editingTime = false
+
+    var body: some View {
+        Menu {
+            actions()
+            if task.readingProgress != nil {
+                Divider()
+                Button("Edit time remaining", systemImage: "clock") { editingTime = true }
+                Button("Finished book", systemImage: "book.closed") { confirmingFinish = true }
+            }
+        } label: {
+            if showTitle {
+                Label("Book", systemImage: "book")
+                    .frame(maxWidth: .infinity, minHeight: 44).background(TrackerStyle.surface, in: Capsule())
+            } else {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            }
+        }
+        .accessibilityLabel("More actions for \(task.task)")
+        .confirmationDialog("Finished \(task.task)?", isPresented: $confirmingFinish, titleVisibility: .visible) {
+            Button("Finished book") { Task { await sync.saveReading(task, action: .finishBook) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This ends the book, not just this reading session.")
+        }
+        .sheet(isPresented: $editingTime) { ReadingTimeEditor(task: task) }
+    }
+}
+
+private struct ReadingTimeEditor: View {
+    @Environment(SyncController.self) private var sync
+    @Environment(\.dismiss) private var dismiss
+    let task: ScheduleItem
+    @State private var hours = ""
+    @State private var minutes = ""
+    @State private var saving = false
+    private var total: Int? { ReadingTimeInput.total(hours: hours, minutes: minutes) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Edit time remaining").font(.title2.bold())
+            Text(task.task).font(.headline)
+            Text("Enter the time left in Libby for the whole book, not just today.")
+            HStack {
+                TextField("Hours", text: $hours).accessibilityLabel("Hours")
+                Text("h")
+                TextField("Minutes", text: $minutes).accessibilityLabel("Minutes")
+                Text("min")
+            }
+            .textFieldStyle(.roundedBorder)
+#if os(iOS)
+            .keyboardType(.numberPad)
+#endif
+            if total == nil && (!hours.isEmpty || !minutes.isEmpty) {
+                Text("Use whole hours and minutes from 0 to 59.").foregroundStyle(.red)
+            }
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                if saving { ProgressView() }
+                Button("Save") {
+                    guard let total else { return }
+                    saving = true
+                    Task {
+                        let saved = await sync.saveReading(task, action: .timeRemaining(total))
+                        saving = false
+                        if saved { dismiss() }
+                    }
+                }.keyboardShortcut(.defaultAction).disabled(total == nil)
+            }
+        }
+        .padding(24)
+#if os(macOS)
+        .frame(width: 400)
+#endif
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
+        .readingSaveAlert()
+    }
+}
+
+extension View {
+    func readingSaveAlert() -> some View { modifier(ReadingSaveAlert()) }
+}
+
+private struct ReadingSaveAlert: ViewModifier {
+    @Environment(SyncController.self) private var sync
+    func body(content: Content) -> some View {
+        content.alert("Reading update", isPresented: Binding(
+            get: { sync.readingError != nil }, set: { if !$0 { sync.readingError = nil } }
+        )) { Button("OK", role: .cancel) {} } message: { Text(sync.readingError ?? "") }
+    }
+}
+
 struct TrackerSectionHeader: View {
     let title: String
     var detail: String = ""

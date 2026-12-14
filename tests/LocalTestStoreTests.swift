@@ -682,7 +682,21 @@ struct LocalTestStoreTests {
         book.stop = nil
         check(book.remainingEstimateMinutes(at: now.addingTimeInterval(3600)) == 0, "Overruns cannot create negative remaining work")
         book.readingProgress?.loggedBeforeDateMinutes = 400
-        check(book.remainingEstimateMinutes(at: now) == 0, "Finished estimate stays at zero")
+        check(book.remainingEstimateMinutes(at: now) == 15, "An exhausted estimate is not a finished book")
+        book.readingProgress?.loggedOnDateMinutes = 0
+        check(book.sessionEstimateMinutes == 60 && book.remainingEstimateMinutes(at: now) == 60, "Overrun gets another daily budget tomorrow")
+        book.readingProgress?.loggedBeforeDateMinutes = 360
+        book.readingProgress?.loggedOnDateMinutes = 15
+        check(book.remainingEstimateMinutes(at: now) == 45, "Exactly reaching the estimate yesterday does not retire the book")
+        book.readingProgress?.loggedBeforeDateMinutes = 330
+        check(book.remainingEstimateMinutes(at: now) == 15, "Today's minutes reduce the final short allocation")
+        book.readingProgress?.loggedOnDateMinutes = 30
+        check(book.remainingEstimateMinutes(at: now) == 0, "No second allocation on the day the estimate is reached")
+        book.readingProgress?.loggedBeforeDateMinutes = 0
+        book.readingProgress?.loggedOnDateMinutes = 15
+        book.estimateMinutes = 840
+        check(book.remainingEstimateMinutes(at: now) == 45, "Fifteen minutes on a fourteen-hour book leaves 45 today")
+        book.estimateMinutes = 360
         let restored = try TrackerJSON.decoder.decode(ScheduleItem.self, from: TrackerJSON.encoder.encode(book))
         check(restored == book, "Reading metadata survives the shared cache")
         book.readingProgress = nil
@@ -690,9 +704,69 @@ struct LocalTestStoreTests {
         print("Reading allowance checks passed")
     }
 
+    @MainActor
+    static func testReadingActions(directory: URL) async throws {
+        let day = Date.trackerDateFormatter.string(from: Date())
+        var book = ScheduleItem(id: "book", rowNumber: 23, date: day, task: "Book (Author)", category: "Personal",
+                                estimateMinutes: 360, start: "09:00", stop: "09:30", status: .inProgress, taskId: "book")
+        book.readingProgress = ReadingProgress(loggedBeforeDateMinutes: 60, loggedOnDateMinutes: 30, calculatedAt: "")
+        let finish = TaskPatchRequest(stop: "09:30", finishBook: true)
+        let finishFields = try JSONSerialization.jsonObject(with: TrackerJSON.encoder.encode(finish)) as! [String: Any]
+        check(finishFields.count == 2 && finishFields["finishBook"] as? Bool == true && finishFields["stop"] as? String == "09:30",
+              "Only explicit book completion sends finishBook")
+        let edit = TaskPatchRequest(readingMinutesLeft: 135)
+        let fields = try JSONSerialization.jsonObject(with: TrackerJSON.encoder.encode(edit)) as! [String: Int]
+        check(fields == ["readingMinutesLeft": 135], "Libby time left never overwrites the full estimate directly")
+        check(ReadingTimeInput.total(hours: "2", minutes: "15") == 135 && ReadingTimeInput.total(hours: "", minutes: "5") == 5,
+              "Libby input accepts hours and minutes or only minutes")
+        check(ReadingTimeInput.total(hours: "1", minutes: "60") == nil && ReadingTimeInput.total(hours: "-1", minutes: "5") == nil
+              && ReadingTimeInput.total(hours: "", minutes: "") == nil, "Invalid durations cannot be saved")
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SleepTransport.self]
+        let defaults = UserDefaults(suiteName: "reading-tests-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let api = TrackerAPIClient(session: URLSession(configuration: config), settings: settings,
+            usesTestData: false, tokenOverride: "test", baseURLOverride: "https://reading.invalid")
+        let cache = SharedCache(directory: directory)
+        var snapshot = TrackerSnapshot.empty
+        snapshot.schedule = [book]; snapshot.openTasks = [book]
+        try cache.saveSnapshot(snapshot)
+        let controller = SyncController(cache: cache, apiClient: api, settings: settings, updateSleepReminder: { _ in })
+        defer { SleepTransport.calls = []; SleepTransport.replies = [] }
+        SleepTransport.calls = []
+        SleepTransport.replies = [.failure(URLError(.notConnectedToInternet))]
+        let saved = await controller.saveReading(book, action: .finishBook)
+        check(!saved && controller.readingError != nil && cache.loadSnapshot()?.openTasks.first == book
+              && SleepTransport.calls == ["PATCH /tasks/23"], "A failed finish never removes the book or reports success")
+
+        book.estimateMinutes = 225
+        snapshot.schedule = [book]; snapshot.openTasks = [book]
+        SleepTransport.calls = []
+        SleepTransport.replies = [.success(try TrackerJSON.encoder.encode(book)), .success(try TrackerJSON.encoder.encode(snapshot)),
+                                  .success(try TrackerJSON.encoder.encode(ProjectCatalog()))]
+        let edited = await controller.saveReading(book, action: .timeRemaining(135))
+        check(edited && controller.readingError == nil && cache.loadSnapshot()?.openTasks.first?.estimateMinutes == 225
+              && SleepTransport.calls == ["PATCH /tasks/23", "GET /snapshot", "GET /projects"],
+              "Time remaining refreshes the full book estimate including logged time")
+
+        var logged = book; logged.status = .logged
+        var next = ScheduleItem(id: "continuation", rowNumber: 24, date: day, task: book.task, category: book.category,
+                                estimateMinutes: book.estimateMinutes, status: .open, taskId: book.taskId)
+        next.readingProgress = book.readingProgress
+        snapshot.schedule = [logged, next]; snapshot.openTasks = [next]
+        SleepTransport.calls = []
+        SleepTransport.replies = [.success(try TrackerJSON.encoder.encode(logged)), .success(try TrackerJSON.encoder.encode(snapshot)),
+                                  .success(try TrackerJSON.encoder.encode(ProjectCatalog()))]
+        await controller.completeTask(book)
+        check(SleepTransport.calls == ["POST /tasks/23/complete", "GET /snapshot", "GET /projects"]
+              && cache.loadSnapshot()?.openTasks.first == next, "Ending a session picks up the server continuation")
+    }
+
     static func main() async throws {
         try testReadingAllowance()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
+        try await testReadingActions(directory: directory.appendingPathComponent("reading-actions"))
         try testDayPlan(directory: directory)
         try testPlanAutoFill(directory: directory)
         testDayProjection()

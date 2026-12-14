@@ -212,8 +212,8 @@ export async function patchTask(env: Env, rowNumber: number, body: any): Promise
   return await readScheduleRow(env, rowNumber);
 }
 
-export async function completeTask(env: Env, rowNumber: number, source: string, stop?: string): Promise<ScheduleItem> {
-  const existing = await readScheduleRow(env, rowNumber);
+export async function completeTask(env: Env, rowNumber: number, source: string, stop?: string, current?: ScheduleItem): Promise<ScheduleItem> {
+  const existing = current ?? await readScheduleRow(env, rowNumber);
   const finishTime = normalizeTime(stop) || existing.stop || new Date().toISOString().slice(11, 16);
   await sheetsBatchUpdate(env, [
     { range: `schedule!K${rowNumber}`, values: [[finishTime]] },
@@ -289,7 +289,8 @@ export function parseSchedule(rows: unknown[][], startRow = 2): ScheduleItem[] {
       actualMinutes: optionalNumber(cell(row, 8)),
       start: optionalTime(cell(row, 9)),
       stop: optionalTime(cell(row, 10)),
-      status,
+      status: rawStatus === "finished" ? "done" : status,
+      ...(rawStatus === "finished" ? {bookFinished:true} : {}),
       plannedStart: optionalTime(cell(row, 14)),
       plannedStop: optionalTime(cell(row, 15)),
       lane: optionalString(cell(row, 16)),

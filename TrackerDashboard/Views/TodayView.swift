@@ -200,7 +200,9 @@ struct TodayView: View {
                 Text(String(format: "%d:%02d:%02d", elapsed / 3600, elapsed / 60 % 60, elapsed % 60))
                     .font(.system(.largeTitle, design: .rounded).weight(.regular)).monospacedDigit()
                 Spacer()
-                if let estimate = task.sessionEstimateMinutes {
+                if task.readingProgress != nil {
+                    Text("\(TrackerTime.label(task.remainingEstimateMinutes(at: now))) left today").font(.caption).foregroundStyle(.secondary)
+                } else if let estimate = task.sessionEstimateMinutes {
                     Text("of \(TrackerTime.label(estimate)) estimated").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -208,18 +210,22 @@ struct TodayView: View {
                 ProgressView(value: min(task.readingProgress == nil ? Double(elapsed) / Double(estimate * 60) : Double(max(0, estimate - task.remainingEstimateMinutes(at: now))) / Double(estimate), 1)).tint(TrackerStyle.accent)
             }
             HStack(spacing: 10) {
-                Button {
-                    perform(task) { if isPaused { await sync.startTask(task) } else { await sync.stopTask(task) } }
-                } label: {
-                    Label(isPaused ? "Resume" : "Pause", systemImage: isPaused ? "play.fill" : "pause.fill")
-                        .frame(maxWidth: .infinity, minHeight: 44).background(TrackerStyle.surface, in: Capsule())
+                if task.readingProgress != nil {
+                    ReadingMenu(task: task, showTitle: true) { EmptyView() }
+                } else {
+                    Button {
+                        perform(task) { if isPaused { await sync.startTask(task) } else { await sync.stopTask(task) } }
+                    } label: {
+                        Label(isPaused ? "Resume" : "Pause", systemImage: isPaused ? "play.fill" : "pause.fill")
+                            .frame(maxWidth: .infinity, minHeight: 44).background(TrackerStyle.surface, in: Capsule())
+                    }
                 }
                 Button { perform(task) { await sync.completeTask(task) } } label: {
-                    Label("Finish task", systemImage: "checkmark").frame(maxWidth: .infinity, minHeight: 44)
+                    Label(task.readingProgress == nil ? "Finish task" : "End session", systemImage: "checkmark").frame(maxWidth: .infinity, minHeight: 44)
                         .background(TrackerStyle.accent, in: Capsule()).foregroundStyle(TrackerStyle.background)
                 }
             }
-            .font(.subheadline.weight(.semibold)).buttonStyle(.plain).disabled(busyTasks.contains(task.id))
+            .font(.subheadline.weight(.semibold)).buttonStyle(.plain).disabled(busyTasks.contains(task.id) || sync.savingReadingRows.contains(task.rowNumber))
         }
         .padding(22).background(TrackerStyle.soft, in: RoundedRectangle(cornerRadius: 26))
     }

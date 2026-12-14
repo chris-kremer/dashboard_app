@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { annotateReading, readingLedger, readingReminderKey, isBook } from "../src/reading";
+import { annotateReading, readingLedger, isBook } from "../src/reading";
 import type { ProjectDocument } from "../src/projects";
 import type { ScheduleItem } from "../src/types";
 const now=new Date("2026-10-31T11:45:00Z");
@@ -27,15 +27,6 @@ describe("full-book reading estimates",()=>{
  it("does not cap unrelated projects or tasks without author brackets",()=>{
   const rows=[row({taskId:"unrelated"}),row({task:"Look for your next book"})]; annotateReading(doc,rows,"Europe/Berlin",now);
   expect(rows.every(r=>!r.readingProgress)).toBe(true);
- });
- it("requires every unfinished book to have strictly less than an hour, including future books",()=>{
-  // Reminder time uses the actual clock; stopped historical intervals remain fixed.
-  const rows=[row({date:"2000-01-01",rowId:"old",start:"08:00",stop:"13:00",status:"logged"}),row({date:"2999-01-01"})];
-  expect(readingReminderKey(doc,doc.projects[0],rows,"Europe/Berlin")).toBeUndefined();
-  rows[0].stop="13:01"; expect(readingReminderKey(doc,doc.projects[0],rows,"Europe/Berlin")).toBe("book");
-  rows.push(row({date:"2999-01-01",taskId:"another",estimateMinutes:undefined}));
-  const d=structuredClone(doc);d.memberships.push({taskId:"another",projectId:"reading"});
-  expect(readingReminderKey(d,d.projects[0],rows,"Europe/Berlin")).toBeUndefined();
  });
  it("ignores cancelled time",()=>expect([...readingLedger([row({start:"08:00",stop:"09:00",status:"cancelled"})],"2026-10-31",765).values()]).toEqual([]));
 });

@@ -41,10 +41,7 @@ struct TodayView: View {
     @Environment(SyncController.self) private var sync
     @Environment(MediaSyncController.self) private var mediaSync
     @Environment(AppNavigation.self) private var navigation
-    @State private var showingAddTask = false
-    @State private var showingCaffeine = false
-    @State private var showingFood = false
-    @State private var showingSleep = false
+    @State private var entry: QuickEntry?
     @State private var showingSleepSync = false
     @State private var expanded = false
     @State private var busyTasks = Set<String>()
@@ -65,8 +62,11 @@ struct TodayView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
-                        .font(.title.weight(.semibold)).foregroundStyle(TrackerStyle.ink)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
+                            .font(.title.weight(.semibold)).foregroundStyle(TrackerStyle.ink)
+                        QuickEntryBar { entry = $0 }
+                    }
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 28) {
                             VStack(alignment: .leading, spacing: 24) {
@@ -89,24 +89,14 @@ struct TodayView: View {
             }
             .background(TrackerStyle.background)
             .navigationTitle("").trackerInlineNavigationTitle()
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                HStack(spacing: 20) {
-                    Button("Add task", systemImage: "plus") { showingAddTask = true }
-                        .buttonStyle(.borderedProminent).labelStyle(.titleAndIcon)
-                    Button("Coffee", systemImage: "cup.and.saucer.fill") { showingCaffeine = true }
-                    Button("Meal", systemImage: "fork.knife") { showingFood = true }
-                    Button("Sleep", systemImage: "moon.stars.fill") { showingSleep = true }
-                }
-                .buttonStyle(.bordered).controlSize(.regular).labelStyle(.iconOnly)
-                .padding(.vertical, 12).frame(maxWidth: .infinity)
-                .background(.bar)
-            }
             .refreshable { await sync.refresh(); await mediaSync.refresh(date: sync.snapshot.date) }
-            .sheet(isPresented: $showingAddTask) { AddTaskView() }
-            .sheet(isPresented: $showingCaffeine) { LogCaffeineView() }
-            .sheet(isPresented: $showingFood) { LogFoodView() }
-            .sheet(isPresented: $showingSleep) {
-                NavigationStack { SleepEditView() }
+            .sheet(item: $entry) { choice in
+                switch choice {
+                case .task: AddTaskView()
+                case .coffee: LogCaffeineView()
+                case .meal: LogFoodView()
+                case .sleep: NavigationStack { SleepEditView() }
+                }
             }
         }
     }
@@ -293,7 +283,7 @@ struct TodayView: View {
                     Label(sync.checkingSleep ? "Checking sleep log…" : "Saving sleep…", systemImage: "icloud.and.arrow.up")
                         .font(.caption)
                 } else if sync.sleepDrafts.contains(where: { $0.date == sync.snapshot.date }) {
-                    Button("Review sleep draft", systemImage: "icloud.slash") { showingSleep = true }
+                    Button("Review sleep draft", systemImage: "icloud.slash") { entry = .sleep }
                 }
                 if sync.healthSleep != nil, !AppSettings.shared.usesLocalTestData {
                     if !AppSettings.shared.syncHealthSleepEnabled {
@@ -362,5 +352,60 @@ struct TodayView: View {
     }
     private func legend(_ title: String, _ color: Color) -> some View {
         HStack(spacing: 4) { Circle().fill(color).frame(width: 5, height: 5); Text(title) }
+    }
+}
+
+private enum QuickEntry: String, CaseIterable, Identifiable {
+    case task = "Add task", coffee = "Coffee", meal = "Meal", sleep = "Sleep"
+
+    var id: Self { self }
+    var symbol: String {
+        switch self {
+        case .task: "plus"
+        case .coffee: "cup.and.saucer.fill"
+        case .meal: "fork.knife"
+        case .sleep: "moon.stars.fill"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .task: TrackerStyle.accent
+        case .coffee: .brown
+        case .meal: TrackerStyle.freeTime
+        case .sleep: TrackerStyle.sleep
+        }
+    }
+}
+
+private struct QuickEntryBar: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let open: (QuickEntry) -> Void
+
+    var body: some View {
+        let count = typeSize >= .xxLarge ? 2 : 4
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: count), spacing: 8) {
+            ForEach(QuickEntry.allCases) { choice in
+                Button {
+                    open(choice)
+                } label: {
+                    VStack(spacing: 7) {
+                        Image(systemName: choice.symbol)
+                            .font(.title3.weight(.semibold))
+                            .frame(minHeight: 24)
+                            .foregroundStyle(choice.color)
+                        Text(choice.rawValue)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(TrackerStyle.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 72)
+                    .padding(.vertical, 2)
+                    .background(choice.color.opacity(0.11), in: RoundedRectangle(cornerRadius: 19))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(choice.rawValue)
+            }
+        }
     }
 }

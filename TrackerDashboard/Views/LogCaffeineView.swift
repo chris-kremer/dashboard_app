@@ -5,48 +5,75 @@ struct LogCaffeineView: View {
     @Environment(SyncController.self) private var sync
     @State private var label = "coffee"
     @State private var time = Date()
+    @State private var saving = false
+    @State private var error: String?
+    @FocusState private var editing: Bool
+
+    private var drink: String { label.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var options: [String] {
+        var seen = Set<String>()
+        let choices = sync.snapshot.caffeineOptions ?? []
+        return (choices.isEmpty ? ["Coffee", "Espresso", "Tea"] : choices)
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                if !caffeineOptions.isEmpty {
-                    Picker("Drink", selection: $label) {
-                        ForEach(caffeineOptions, id: \.self) { option in
-                            Text(option).tag(option)
+                Section {
+                    TextField("Drink name", text: $label)
+                        .font(.title3.weight(.medium))
+                        .focused($editing)
+                        .submitLabel(.done)
+                        .padding(.vertical, 4)
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(options, id: \.self) { option in
+                                let selected = option.caseInsensitiveCompare(drink) == .orderedSame
+                                Button {
+                                    label = option
+                                    editing = false
+                                } label: {
+                                    Text(option).font(.subheadline.weight(.medium))
+                                        .padding(.horizontal, 15).frame(minHeight: 44)
+                                        .foregroundStyle(selected ? TrackerStyle.surface : TrackerStyle.ink)
+                                        .background(selected ? TrackerStyle.accent : TrackerStyle.background, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
                         }
                     }
-                    .pickerStyle(.menu)
+                    .scrollIndicators(.hidden)
+                    .padding(.vertical, 4)
                 }
-                TextField("Custom drink", text: $label)
-                DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
-            }
-            .navigationTitle("Log Coffee")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Log") {
-                        let request = CaffeineRequest(
-                            date: Date.trackerDateFormatter.string(from: Date()),
-                            label: label,
-                            time: Date.trackerTimeFormatter.string(from: time)
-                        )
-                        Task {
-                            await sync.logCaffeine(request)
-                            dismiss()
-                        }
-                    }
+                DatePicker(selection: $time, displayedComponents: .hourAndMinute) {
+                    Label("Time", systemImage: "clock")
                 }
             }
+            .entryForm("Log caffeine")
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                EntryFooter(title: "Save drink", saving: saving, enabled: !drink.isEmpty, error: error, save: save)
+            }
+            .disabled(saving)
+            .interactiveDismissDisabled(saving)
+            .onAppear { label = options.first { $0.lowercased() == "coffee" } ?? "Coffee" }
         }
+        .compactEntrySheet(height: 410, expanded: error != nil)
     }
 
-    private var caffeineOptions: [String] {
-        let options = sync.snapshot.caffeineOptions ?? []
-        if options.contains(label) {
-            return options
+    private func save() {
+        guard !saving, !drink.isEmpty else { return }
+        saving = true
+        editing = false
+        error = nil
+        let request = CaffeineRequest(date: Date.trackerDateFormatter.string(from: Date()),
+            label: drink, time: Date.trackerTimeFormatter.string(from: time))
+        Task {
+            let success = await sync.logCaffeine(request)
+            saving = false
+            if success { dismiss() }
+            else { error = "Couldn’t confirm the drink. Check Sync Status before retrying." }
         }
-        return label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? options : [label] + options
     }
 }

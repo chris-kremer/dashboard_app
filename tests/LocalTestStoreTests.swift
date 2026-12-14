@@ -545,6 +545,7 @@ struct LocalTestStoreTests {
         do { _ = try await remote.fetchSnapshot(); fatalError("Stub should reject network") } catch {}
         check(RejectNetwork.count == 1, "Connected-account transport remains unchanged")
         try await testConnectionSwitch(session: session, store: store)
+        try await testQuickEntryResults(session: session, directory: directory.appendingPathComponent("quick-entry"), date: date)
         print("PASS: isolated transport, persistence, task lifecycle, date filtering, autocomplete, concurrent writes, account separation, connection switching, Health sleep sync, future-task dashboard regression, safe project conflict recovery, adaptive app polling, and fresh widget data")
     }
 
@@ -887,6 +888,36 @@ struct LocalTestStoreTests {
             "A future write cannot leak tomorrow's schedule into today's offline cache")
         check(offlineSnapshot.openTasks.contains { $0.rowNumber == 999 } && offline.syncState.pendingOperations.isEmpty,
             "The successful future write stays cached and is not queued for duplicate creation")
+    }
+
+    @MainActor
+    static func testQuickEntryResults(session: URLSession, directory: URL, date: String) async throws {
+        let defaults = UserDefaults(suiteName: "quick-entry-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let api = TrackerAPIClient(session: session, settings: settings,
+            testStore: LocalTestStore(directory: directory.appendingPathComponent("store")))
+        let sync = SyncController(cache: SharedCache(directory: directory.appendingPathComponent("cache")),
+                                  apiClient: api, settings: settings, updateSleepReminder: { _ in })
+        let food = FoodRequest(date: date, time: "09:00", mealContext: "Breakfast", item: "Muesli")
+        let drink = CaffeineRequest(date: date, label: "Flat white", time: "09:05")
+        let foodSaved = await sync.logFood(food)
+        let drinkSaved = await sync.logCaffeine(drink)
+        check(foodSaved && drinkSaved && sync.snapshot.food.contains { $0.item == food.item }
+              && sync.snapshot.caffeine.contains { $0.label == drink.label }, "Confirmed quick entries update Today")
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RejectNetwork.self]
+        let offlineAPI = TrackerAPIClient(session: URLSession(configuration: config), settings: settings,
+            usesTestData: false, tokenOverride: "test", baseURLOverride: "https://entry.invalid")
+        let offline = SyncController(cache: SharedCache(directory: directory.appendingPathComponent("offline")),
+                                     apiClient: offlineAPI, settings: settings, updateSleepReminder: { _ in })
+        let initialCount = RejectNetwork.count
+        let mealResult = await offline.logFood(food)
+        let drinkResult = await offline.logCaffeine(drink)
+        check(!mealResult && !drinkResult && RejectNetwork.count == initialCount + 2
+              && offline.syncState.pendingOperations.map(\.kind) == [.logFood, .logCaffeine],
+              "Unconfirmed saves tell each form to stay open without automatic resubmission")
+        print("Quick entry success and offline checks passed")
     }
 
     @MainActor

@@ -20,56 +20,64 @@ struct AddTaskView: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("Task", text: $task)
-                    .focused($taskFieldFocused)
-                if !matchingSuggestions.isEmpty {
-                    Section("Previous tasks") {
-                        ForEach(matchingSuggestions) { suggestion in
-                            Button {
-                                apply(suggestion)
-                            } label: {
-                                suggestionRow(suggestion)
-                            }
+                Section {
+                    TextField("What do you want to do?", text: $task, axis: .vertical)
+                        .font(.title3.weight(.medium))
+                        .lineLimit(1...3)
+                        .focused($taskFieldFocused)
+                        .accessibilityLabel("Task name")
+                        .padding(.vertical, 5)
+                    ForEach(matchingSuggestions) { suggestion in
+                        Button { apply(suggestion) } label: { suggestionRow(suggestion) }
                             .buttonStyle(.plain)
-                        }
                     }
                 }
-                TextField("Category", text: $category)
-                TextField("Comment", text: $comment, axis: .vertical)
-                Stepper("Priority \(priority)", value: $priority, in: 1...10)
-                Stepper("Estimate \(estimate)m", value: $estimate, in: 5...480, step: 5)
-                DatePicker("Date", selection: $date, displayedComponents: .date)
+                Section {
+                    DatePicker(selection: $date, displayedComponents: .date) {
+                        Label("Date", systemImage: "calendar")
+                    }
+                    VStack(spacing: 10) {
+                        Stepper(value: $estimate, in: 5...480, step: 5) {
+                            Label("Estimate \(TrackerTime.label(estimate))", systemImage: "timer")
+                                .monospacedDigit()
+                        }
+                        HStack(spacing: 6) {
+                            ForEach([15, 30, 45, 60], id: \.self) { minutes in
+                                Button {
+                                    estimate = minutes
+                                } label: {
+                                    Text(TrackerTime.label(minutes))
+                                        .font(.subheadline.weight(.medium))
+                                        .frame(maxWidth: .infinity, minHeight: 40)
+                                        .foregroundStyle(estimate == minutes ? TrackerStyle.surface : TrackerStyle.ink)
+                                        .background(estimate == minutes ? TrackerStyle.accent : TrackerStyle.background, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(estimate == minutes ? .isSelected : [])
+                            }
+                        }
+                    }.padding(.vertical, 6)
+                    Stepper(value: $priority, in: 1...10) {
+                        Label("Priority \(priority)", systemImage: "flag")
+                    }
+                }
                 if sync.projectsLoaded {
                     ProjectLocationPicker(projectId: $projectId, groupId: $groupId)
                 }
-                if let saveError { Text(saveError).foregroundStyle(.red) }
-            }
-            .navigationTitle("Add Task")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
-                        let request = CreateTaskRequest(
-                            date: Date.trackerDateFormatter.string(from: date),
-                            task: task,
-                            category: category,
-                            comment: comment.isEmpty ? nil : comment,
-                            priority: priority,
-                            estimateMinutes: estimate
-                        )
-                        Task {
-                            saving = true
-                            let succeeded = await sync.createTask(request, projectId: projectId.isEmpty ? nil : projectId, groupId: groupId.isEmpty ? nil : groupId)
-                            saving = false
-                            if succeeded { dismiss() } else { saveError = "Could not save the task. Check sync status before retrying." }
-                        }
-                    }
-                    .disabled(task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving || sync.projectBusy)
+                Section {
+                    TextField("Category", text: $category)
+                    TextField("Comment", text: $comment, axis: .vertical)
                 }
             }
+            .entryForm("New task")
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                EntryFooter(title: "Add task", saving: saving,
+                            enabled: !normalized(task).isEmpty && !sync.projectBusy, error: saveError, save: save)
+            }
+            .disabled(saving)
+            .interactiveDismissDisabled(saving)
             .onAppear {
+                taskFieldFocused = true
                 projectId = initialProjectId ?? ""
                 groupId = initialGroupId ?? ""
                 if let project = sync.projectCatalog.projects.first(where: { $0.id == projectId }), category.isEmpty {
@@ -79,6 +87,23 @@ struct AddTaskView: View {
             .onChange(of: projectId) { _, value in
                 if let project = sync.projectCatalog.projects.first(where: { $0.id == value }) { category = project.category }
             }
+        }
+    }
+
+    private func save() {
+        guard !saving, !normalized(task).isEmpty, !sync.projectBusy else { return }
+        taskFieldFocused = false
+        saving = true
+        saveError = nil
+        let request = CreateTaskRequest(date: Date.trackerDateFormatter.string(from: date),
+            task: task.trimmingCharacters(in: .whitespacesAndNewlines), category: category,
+            comment: comment.isEmpty ? nil : comment, priority: priority, estimateMinutes: estimate)
+        Task {
+            let success = await sync.createTask(request, projectId: projectId.isEmpty ? nil : projectId,
+                                                groupId: groupId.isEmpty ? nil : groupId)
+            saving = false
+            if success { dismiss() }
+            else { saveError = "Couldn’t confirm the task. Check Sync Status before retrying." }
         }
     }
 

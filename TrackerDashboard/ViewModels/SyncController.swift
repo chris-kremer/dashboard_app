@@ -504,7 +504,8 @@ final class SyncController {
         await updateTask(rowNumber: task.rowNumber, patch: patch)
     }
 
-    func logCaffeine(_ request: CaffeineRequest) async {
+    @discardableResult
+    func logCaffeine(_ request: CaffeineRequest) async -> Bool {
         let succeeded = await perform(kind: .logCaffeine, request: request) {
             _ = try await apiClient.logCaffeine(request)
             await refresh(date: request.date)
@@ -512,9 +513,11 @@ final class SyncController {
         if succeeded {
             postSaveConfirmation("\(request.label.trimmingCharacters(in: .whitespacesAndNewlines).capitalized) logged")
         }
+        return succeeded
     }
 
-    func logFood(_ request: FoodRequest) async {
+    @discardableResult
+    func logFood(_ request: FoodRequest) async -> Bool {
         let succeeded = await perform(kind: .logFood, request: request) {
             _ = try await apiClient.logFood(request)
             await refresh(date: request.date)
@@ -522,6 +525,7 @@ final class SyncController {
         if succeeded {
             postSaveConfirmation("\(request.mealContext) logged")
         }
+        return succeeded
     }
 
     // Older builds stored failed sleep writes as pending operations but never

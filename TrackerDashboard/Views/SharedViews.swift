@@ -192,3 +192,79 @@ struct ProgressRing: View {
         .padding(3).accessibilityHidden(true)
     }
 }
+
+#if os(iOS)
+struct EntryFooter: View {
+    @Environment(\.dismiss) private var dismiss
+    var title = "Save"
+    var cancelTitle = "Cancel"
+    var busyTitle = "Saving…"
+    var saving: Bool
+    var enabled: Bool
+    var allowCloseWhileSaving = false
+    var error: String? = nil
+    let save: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Divider()
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+            }
+            HStack(spacing: 12) {
+                Button(cancelTitle) { dismiss() }
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 44)
+                    .disabled(saving && !allowCloseWhileSaving)
+                    .keyboardShortcut(.cancelAction)
+                Spacer(minLength: 0)
+                if saving {
+                    HStack { ProgressView(); Text(busyTitle).font(.subheadline) }
+                        .frame(minHeight: 48)
+                } else {
+                    Button(action: save) {
+                        Text(title).font(.headline)
+                            .frame(minWidth: 100, minHeight: 34)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .disabled(!enabled)
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
+        }
+        .background(TrackerStyle.surface)
+    }
+}
+
+extension View {
+    func entryForm(_ title: String) -> some View {
+        self.navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollContentBackground(.hidden)
+            .background(TrackerStyle.background)
+            .scrollDismissesKeyboard(.interactively)
+            .environment(\.defaultMinListRowHeight, 50)
+    }
+
+    func compactEntrySheet(height: CGFloat, expanded: Bool = false) -> some View {
+        modifier(CompactEntrySheet(height: height, expanded: expanded))
+    }
+}
+
+private struct CompactEntrySheet: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let height: CGFloat
+    let expanded: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .presentationDetents(expanded || typeSize >= .xxLarge ? [.large] : [.height(height), .large])
+            .presentationDragIndicator(.visible)
+    }
+}
+#endif

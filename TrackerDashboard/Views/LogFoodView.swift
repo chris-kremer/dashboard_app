@@ -14,59 +14,67 @@ struct LogFoodView: View {
     @State private var time = Date()
     @FocusState private var itemFieldFocused: Bool
 
+    @State private var saving = false
+    @State private var error: String?
+
     var body: some View {
         NavigationStack {
             Form {
-                Picker("Meal", selection: $mealContext) {
-                    ForEach(Self.mealOptions, id: \.self) { meal in
-                        Text(meal).tag(meal)
-                    }
-                }
-                TextField("Item", text: $item)
-                    .focused($itemFieldFocused)
-                if !matchingSuggestions.isEmpty {
-                    Section("Previous meals") {
-                        ForEach(matchingSuggestions) { suggestion in
-                            Button {
-                                apply(suggestion)
-                            } label: {
-                                suggestionRow(suggestion)
-                            }
+                Section {
+                    TextField("What did you eat?", text: $item)
+                        .font(.title3.weight(.medium))
+                        .focused($itemFieldFocused)
+                        .submitLabel(.done)
+                        .padding(.vertical, 5)
+                    ForEach(matchingSuggestions) { suggestion in
+                        Button { apply(suggestion) } label: { suggestionRow(suggestion) }
                             .buttonStyle(.plain)
+                    }
+                    TextField("Amount or serving size", text: $amount)
+                }
+                Section {
+                    Picker(selection: $mealContext) {
+                        ForEach(Self.mealOptions, id: \.self) { Text($0) }
+                    } label: { Label("Meal", systemImage: "fork.knife") }
+                    DatePicker(selection: $time, displayedComponents: .hourAndMinute) {
+                        Label("Time", systemImage: "clock")
+                    }
+                }
+                Section {
+                    DisclosureGroup("More details") {
+                        TextField("Location", text: $location)
+                        TextField("Notes", text: $notes, axis: .vertical)
+                        LabeledContent("Confidence") {
+                            TextField("Confidence", text: $confidence).multilineTextAlignment(.trailing)
                         }
                     }
                 }
-                TextField("Amount / size", text: $amount)
-                TextField("Location", text: $location)
-                TextField("Notes", text: $notes, axis: .vertical)
-                TextField("Confidence", text: $confidence)
-                DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
             }
-            .navigationTitle("Log Meal")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Log") {
-                        let request = FoodRequest(
-                            date: Date.trackerDateFormatter.string(from: Date()),
-                            time: Date.trackerTimeFormatter.string(from: time),
-                            mealContext: mealContext,
-                            item: item,
-                            amount: amount.isEmpty ? nil : amount,
-                            location: location.isEmpty ? nil : location,
-                            notes: notes.isEmpty ? nil : notes,
-                            confidence: confidence.isEmpty ? nil : confidence
-                        )
-                        Task {
-                            await sync.logFood(request)
-                            dismiss()
-                        }
-                    }
-                    .disabled(item.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+            .entryForm("Log meal")
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                EntryFooter(title: "Save meal", saving: saving, enabled: !normalized(item).isEmpty, error: error, save: save)
             }
+            .disabled(saving)
+            .interactiveDismissDisabled(saving)
+            .onAppear { itemFieldFocused = true }
+        }
+    }
+
+    private func save() {
+        guard !saving, !normalized(item).isEmpty else { return }
+        saving = true
+        error = nil
+        itemFieldFocused = false
+        let request = FoodRequest(date: Date.trackerDateFormatter.string(from: Date()),
+            time: Date.trackerTimeFormatter.string(from: time), mealContext: mealContext,
+            item: item.trimmingCharacters(in: .whitespacesAndNewlines),
+            amount: amount.isEmpty ? nil : amount, location: location.isEmpty ? nil : location,
+            notes: notes.isEmpty ? nil : notes, confidence: confidence.isEmpty ? nil : confidence)
+        Task {
+            let success = await sync.logFood(request)
+            saving = false
+            if success { dismiss() }
+            else { error = "Couldn’t confirm the meal. Check Sync Status before retrying." }
         }
     }
 

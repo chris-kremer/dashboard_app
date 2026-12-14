@@ -37,20 +37,62 @@ struct SleepEditView: View {
         SleepRequest.night(endingOn: day, bedtime: bedtime, alarm: alarm, wake: wake)
     }
 
+#if os(iOS)
+    private func sleepMetric(_ title: String, _ hours: Double) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(TrackerTime.label(Int((hours * 60).rounded())))
+                .font(.title2.bold()).monospacedDigit().foregroundStyle(TrackerStyle.ink)
+                .contentTransition(.numericText())
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+#endif
+
     var body: some View {
         VStack(spacing: 0) {
             Form {
                 Section {
+#if os(iOS)
+                    DatePicker(selection: $bedtime, displayedComponents: .hourAndMinute) {
+                        Label("Went to bed", systemImage: "moon.stars.fill")
+                    }
+                    DatePicker(selection: $alarm, displayedComponents: .hourAndMinute) {
+                        Label("Alarm", systemImage: "alarm")
+                    }
+                    DatePicker(selection: $wake, displayedComponents: .hourAndMinute) {
+                        Label("Got up", systemImage: "sunrise.fill")
+                    }
+#else
                     DatePicker("Went to bed", selection: $bedtime, displayedComponents: .hourAndMinute)
                     DatePicker("Alarm", selection: $alarm, displayedComponents: .hourAndMinute)
                     DatePicker("Got up", selection: $wake, displayedComponents: .hourAndMinute)
+#endif
                 } header: {
                     Text("Woke up \(day.formatted(date: .abbreviated, time: .omitted))")
                 }
                 Section {
                     if let request, let hours = request.sleepHours, let late = request.oversleptHours {
+#if os(iOS)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 20) {
+                                sleepMetric("Time in bed", hours)
+                                Divider()
+                                sleepMetric("Past alarm", late)
+                            }
+                            VStack(alignment: .leading, spacing: 12) {
+                                sleepMetric("Time in bed", hours)
+                                sleepMetric("Past alarm", late)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                        .listRowBackground(TrackerStyle.sleep.opacity(0.10))
+#else
                         LabeledContent("Time in bed", value: TrackerTime.label(Int((hours * 60).rounded())))
                         LabeledContent("Past alarm", value: TrackerTime.label(Int((late * 60).rounded())))
+#endif
                     } else {
                         Text("Choose different times for bedtime and getting up.").foregroundStyle(.secondary)
                     }
@@ -71,6 +113,16 @@ struct SleepEditView: View {
             }
             .formStyle(.grouped)
             .disabled(saving)
+#if os(iOS)
+            .entryForm("Sleep")
+            .tint(TrackerStyle.sleep)
+#endif
+#if os(iOS)
+            EntryFooter(title: draft == nil ? "Save sleep" : "Retry save",
+                        cancelTitle: saving || draft != nil ? "Close" : "Cancel",
+                        busyTitle: sync.checkingSleep ? "Checking log…" : "Saving sleep…",
+                        saving: saving, enabled: request != nil, allowCloseWhileSaving: true) { submit() }
+#else
             Divider()
             HStack {
                 Button(saving || draft != nil ? "Close" : "Cancel") { dismiss() }
@@ -86,11 +138,14 @@ struct SleepEditView: View {
                         .disabled(request == nil)
                 }
             }.padding().background(TrackerStyle.surface)
+#endif
         }
 #if os(macOS)
         .frame(minWidth: 450, idealWidth: 500, minHeight: 395, idealHeight: 490)
-#endif
         .navigationTitle("Sleep")
+#else
+        .compactEntrySheet(height: 510, expanded: draft != nil || failure != nil || sync.healthSleep?.date == key)
+#endif
         .confirmationDialog("Discard the draft on this device?", isPresented: $discard, titleVisibility: .visible) {
             Button("Discard draft", role: .destructive) {
                 sync.discardSleepDraft(key)

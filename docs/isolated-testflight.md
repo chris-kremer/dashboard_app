@@ -9,7 +9,10 @@ Test tasks, meals, caffeine, and manual sleep logs persist locally across launch
 All test-mode API calls are intercepted before URLSession. Cloud-only operations
 fail locally; there is no fallback to production. Test caches and pending writes
 have a separate namespace. Health import, browser activity, and cloud nudges are
-unavailable in this mode. Data is not synced between devices.
+unavailable in this mode. Data is not synced between devices in this mode. From build 54, an owner can
+explicitly choose Settings → Connect to backend on iPhone and verify their own
+credentials. The app enters connected mode only after verification and secure
+token storage. Local test data stays separate.
 
 ## Review / tester instructions
 

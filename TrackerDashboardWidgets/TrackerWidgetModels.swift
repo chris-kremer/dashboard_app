@@ -51,6 +51,32 @@ actor WidgetSnapshotLoader {
         }
     }
 
+    private var lastPlan: (backend: String, day: String, time: Date, task: Task<PlanRecord?, Never>)?
+
+    /// Widgets can wake before the app gets its background push. They only read
+    /// the app's cache, so a widget response cannot overwrite a pending save.
+    func taskPlan(at now: Date) async -> SavedTaskPlan {
+        settings.reloadSharedWidgetConfiguration()
+        let day = Date.trackerDateFormatter.string(from: now)
+        let book = DayPlanBook(cache: cache, settings: settings)
+        guard let backend = book.backend else { return book.taskPlan(at: now) }
+        if lastPlan?.backend != backend || lastPlan?.day != day ||
+            now.timeIntervalSince(lastPlan?.time ?? .distantPast) >= minimumFetchInterval {
+            let work = Task { [apiClient] in
+                try? await apiClient.fetchDayPlans(from: day, backend: backend, todayOnly: true).first
+            }
+            lastPlan = (backend, day, now, work)
+        }
+        let remote = await lastPlan?.task.value
+        settings.reloadSharedWidgetConfiguration()
+        guard settings.apiBaseURL == backend, !settings.usesLocalTestData else { return SavedTaskPlan() }
+        let local = book.plan(for: day)
+        if !local.pending, let remote, remote.revision > local.revision {
+            return SavedTaskPlan(day: day, blocks: remote.blocks)
+        }
+        return book.taskPlan(at: now)
+    }
+
     func loadSnapshot(now: Date = Date()) async -> TrackerSnapshot {
         await loadAvailableSnapshot(now: now) ?? .empty
     }
@@ -126,7 +152,7 @@ struct TrackerWidgetProvider: TimelineProvider {
             let snapshot = await WidgetSnapshotLoader.shared.loadSnapshot()
             let now = Date()
             let compact = WidgetDashboardData.timelineSnapshot(snapshot)
-            let plan = SavedTaskPlan.shared(at: now)
+            let plan = await WidgetSnapshotLoader.shared.taskPlan(at: now)
             let entries = ([now] + Array(plan.transitions(after: now).prefix(24))).map {
                 TrackerWidgetEntry(date: $0, snapshot: compact, plan: plan)
             }

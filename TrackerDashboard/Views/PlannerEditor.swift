@@ -145,7 +145,7 @@ struct CalendarPlanPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Prefill from Calendar").font(.title2.bold())
-            Text("Copy timed events to your draft. Changes here stay on this device and leave Calendar untouched.")
+            Text("Save your plan to sync selected event titles and times across connected devices. Tracker leaves Calendar unchanged.")
                 .font(.callout).foregroundStyle(.secondary)
             List(events) { event in
                 Toggle(isOn: Binding(get: { !excluded.contains(event.id) }, set: { include in

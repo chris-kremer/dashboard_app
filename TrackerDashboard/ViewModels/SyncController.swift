@@ -72,7 +72,83 @@ final class SyncController {
         self.localSleepScores = cache.loadSleepScores()
     }
 
+    private(set) var planSyncError: String?
+    @ObservationIgnored private var syncingPlans: Task<Void, Never>?
+    @ObservationIgnored private var requestedPlanDay: String?
+
+    func refreshPlans(including day: String? = nil) async {
+        guard let backend = plans.backend, !settings.usesLocalTestData, backend == settings.apiBaseURL else { return }
+        let today = Date.trackerDateFormatter.string(from: Date())
+        requestedPlanDay = min(requestedPlanDay ?? today, day ?? today)
+        if let syncingPlans { return await syncingPlans.value }
+        let work = Task {
+            defer { syncingPlans = nil }
+            while let from = requestedPlanDay {
+                requestedPlanDay = nil
+                await exchangePlans(book: plans, from: from)
+            }
+        }
+        syncingPlans = work
+        await work.value
+    }
+
+    private func exchangePlans(book: DayPlanBook, from: String) async {
+        guard let backend = book.backend, backend == settings.apiBaseURL else { return }
+        var updated = false
+        var receivedToday = false
+        let today = Date.trackerDateFormatter.string(from: Date())
+        var failed = false
+        var firstDay = from
+        guard book.savedPlans(from: from) != nil else {
+            planSyncError = "Couldn’t read saved plans."
+            return
+        }
+        // Upload saved copies only. Never read a live draft after crossing an await.
+        for write in book.pendingWrites {
+            guard plans === book else { return }
+            firstDay = min(firstDay, write.date)
+            let local = book.plan(for: write.date)
+            do {
+                let result = try await apiClient.uploadPlan(write, backend: backend)
+                guard plans === book else { return }
+                try local.acknowledge(result, sent: write)
+                updated = true
+            } catch APIError.httpStatus(409, _) {
+                // Pick up the competing revision below before offering a choice.
+                continue
+            } catch {
+                failed = true
+                if error is URLError { break }
+            }
+        }
+        guard plans === book else { return }
+        do {
+            let incoming = try await apiClient.fetchDayPlans(from: firstDay, backend: backend)
+            guard plans === book else { return }
+            for record in incoming {
+                do {
+                    if try book.plan(for: record.date).receive(record) {
+                        updated = true
+                        if record.date == today { receivedToday = true }
+                    }
+                } catch { failed = true }
+            }
+        } catch { failed = true }
+        guard plans === book else { return }
+        planSyncError = failed ? "Plan sync unavailable. Saved changes will retry." : nil
+        if updated {
+            refreshPlanSuggestions()
+            planReminders?.refresh(self)
+            // A Mac may have created or completed the planned tasks since
+            // this device's last snapshot. Refresh their availability too.
+            if receivedToday, planReminders != nil, !isRefreshing, syncState.pendingOperations.isEmpty {
+                Task { await refreshIfNeeded(force: true) }
+            }
+        }
+    }
+
     func refresh(date: String = Date.trackerDateFormatter.string(from: Date())) async {
+        if planReminders != nil { Task { await refreshPlans() } }
         refreshGeneration += 1
         lastRefreshAttempt = Date()
         let generation = refreshGeneration
@@ -158,6 +234,7 @@ final class SyncController {
     }
 
     func reloadConnectionData() {
+        planSyncError = nil
         plans = DayPlanBook(cache: cache, settings: settings)
         planReminders?.refresh(self)
         connectionGeneration += 1

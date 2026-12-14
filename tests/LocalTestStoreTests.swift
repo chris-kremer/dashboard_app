@@ -506,6 +506,80 @@ struct LocalTestStoreTests {
         print("Daily planning invitation and relaunch checks passed")
     }
 
+    @MainActor
+    static func testPlanSync(directory: URL) async throws {
+        let suite = "plan-sync-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { "test" })
+        settings.apiBaseURL = "https://example.invalid"
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SleepTransport.self]
+        let client = TrackerAPIClient(session: URLSession(configuration: config), settings: settings, tokenOverride: "test")
+        let macCache = SharedCache(directory: directory.appendingPathComponent("mac"))
+        let phoneCache = SharedCache(directory: directory.appendingPathComponent("phone"))
+        func controller(_ cache: SharedCache) -> SyncController {
+            SyncController(cache: cache, apiClient: client, settings: settings)
+        }
+        let mac = controller(macCache), phone = controller(phoneCache)
+        let now = Date(), day = Date.trackerDateFormatter.string(from: now)
+        let task = ScheduleItem(id: "test", rowNumber: 1, date: day, task: "Plan", category: "Work",
+                                estimateMinutes: 20, status: .open, taskId: "stable")
+        let block = PlanBlock.task(task, now: now).moved(to: 660)
+        let local = mac.plans.plan(for: day), other = phone.plans.plan(for: day)
+        local.put(block)
+        try local.save()
+        SleepTransport.calls = []
+        SleepTransport.replies = [.failure(URLError(.timedOut)), .failure(URLError(.notConnectedToInternet))]
+        await mac.refreshPlans()
+        check(local.pending && mac.planSyncError != nil, "An offline save stays pending")
+        let restarted = controller(macCache)
+        let first = PlanRecord(date: day, revision: 1, blocks: [block])
+        func index(_ plan: PlanRecord) throws -> Result<Data, URLError> {
+            .success(try TrackerJSON.encoder.encode(["plans": [plan]]))
+        }
+        SleepTransport.replies = [.success(try TrackerJSON.encoder.encode(first)), try index(first),
+                                  try index(first), try index(first)]
+        await restarted.refreshPlans()
+        check(!restarted.plans.plan(for: day).pending && restarted.plans.plan(for: day).revision == 1,
+              "Relaunch retries the saved copy")
+        let widget = WidgetSnapshotLoader(cache: phoneCache, apiClient: client, settings: settings)
+        let suggested = await widget.taskPlan(at: now)
+        check(suggested.label(for: task, at: now) != nil && other.saved.isEmpty, "Widgets see a remote start before the app wakes")
+        await phone.refreshPlans()
+        check(other.saved == [block] && !other.changed && !other.pending, "Second device adopts the saved plan")
+        check(SleepTransport.calls == ["PUT /plans/"+day, "GET /plans", "PUT /plans/"+day, "GET /plans", "GET /plans", "GET /plans"],
+              "Only the originating device uploaded")
+        SleepTransport.calls = []
+        let moved = block.moved(to: 690)
+        other.put(moved)
+        let deletion = PlanRecord(date: day, revision: 2, blocks: [])
+        try other.receive(deletion)
+        check(other.conflict == deletion && other.blocks == [moved], "Remote clear preserves a competing draft")
+        try other.resolve(useRemote: false)
+        check(other.pending && other.saved == [moved] && other.revision == 2, "Keep mine rebases the edit")
+        let sent = phone.plans.pendingWrites[0]
+        other.remove(moved.id)
+        try other.save()
+        let confirmed = PlanRecord(date: day, revision: 3, blocks: [moved])
+        try other.acknowledge(confirmed, sent: sent)
+        check(other.revision == 3 && other.pending && other.saved.isEmpty, "Later save survives in-flight write")
+        try other.receive(PlanRecord(date: day, revision: 4, blocks: []))
+        check(!other.pending && other.saved.isEmpty, "Lost acknowledgement is idempotent")
+        other.put(block)
+        try other.save()
+        try other.receive(PlanRecord(date: day, revision: 5, blocks: [moved]))
+        try other.resolve(useRemote: true)
+        check(!other.pending && controller(phoneCache).plans.plan(for: day).saved == [moved], "Use synced persists the remote copy")
+        let oldFile = directory.appendingPathComponent("legacy.json")
+        try TrackerJSON.encoder.encode([block]).write(to: oldFile)
+        let legacy = DayPlan(file: oldFile)
+        check(legacy.pending && legacy.saved == [block], "Legacy saved plan migrates")
+        try legacy.receive(first)
+        check(!legacy.pending && legacy.revision == 1, "Matching legacy plan syncs without conflict")
+        print("Two-device plan sync, offline retry, widget ordering, migration, conflicts and clearing passed")
+    }
+
     static func testDayPlan(directory: URL) throws {
         let day = "2026-10-29"
         let midnight = Date.trackerDateFormatter.date(from: day)!
@@ -911,6 +985,7 @@ struct LocalTestStoreTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
         try await testReadingActions(directory: directory.appendingPathComponent("reading-actions"))
         try testDayPlan(directory: directory)
+        try await testPlanSync(directory: directory.appendingPathComponent("plan-sync"))
         try testPlanAutoFill(directory: directory)
         testDayProjection()
         try testPlanningInvitation(directory: directory)

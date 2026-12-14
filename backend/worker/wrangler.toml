@@ -37,3 +37,11 @@ new_sqlite_classes = ["ProjectCoordinator"]
 # wrangler secret put APNS_TEAM_ID
 # wrangler secret put APNS_PRIVATE_KEY
 # wrangler secret put APNS_TOPIC
+
+[[durable_objects.bindings]]
+name = "DAY_PLAN_COORDINATOR"
+class_name = "DayPlanCoordinator"
+
+[[migrations]]
+tag = "v3-day-plan-coordinator"
+new_sqlite_classes = ["DayPlanCoordinator"]

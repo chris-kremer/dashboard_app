@@ -2,6 +2,7 @@ import { appendCaffeine, appendFood, upsertSleep } from "./sheets";
 import type { Env } from "./types";
 import { validSleepDate } from "./health-sleep";
 export { NudgeCoordinator } from "./nudges";
+export { DayPlanCoordinator } from "./day-plans";
 export { ProjectCoordinator } from "./projects";
 
 export default {
@@ -32,6 +33,11 @@ export default {
 
       if (!authorized(request, env)) {
         return json({ error: "unauthorized" }, 401);
+      }
+
+      if (url.pathname === "/plans" || url.pathname.startsWith("/plans/")) {
+        const id = env.DAY_PLAN_COORDINATOR.idFromName("primary");
+        return env.DAY_PLAN_COORDINATOR.get(id).fetch(request);
       }
 
       if (url.pathname === "/health/sleep") {

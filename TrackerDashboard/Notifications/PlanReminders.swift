@@ -64,6 +64,47 @@ struct PlanReminder: Equatable {
 final class PlanReminders {
     static let shared = PlanReminders()
     static let preference = "plannedTaskAlerts"
+    static var alertsEnabled: Bool {
+        !AppSettings.shared.usesLocalTestData &&
+            (UserDefaults.standard.object(forKey: preference) as? Bool ?? true)
+    }
+
+#if os(iOS)
+    private var lastRegistration: (key: String, date: Date)?
+
+    /// Retain the last confirmed delivery mode across offline launches so the
+    /// same start does not also get scheduled as a local notification.
+    private func registerPhone(_ sync: SyncController, enabled: Bool) async -> Bool {
+        let defaults = UserDefaults.standard
+        guard let backend = sync.plans.backend, !AppSettings.shared.usesLocalTestData else { return false }
+        let modeKey = "planPush." + backend
+        guard let token = defaults.string(forKey: NudgeNotifications.deviceTokenKey), !token.isEmpty else {
+            if enabled && warning == nil { warning = "Waiting for iPhone notification registration." }
+            return defaults.bool(forKey: modeKey)
+        }
+        let environment = NudgeNotifications.apnsEnvironment
+        let key = [backend, environment, token, String(enabled)].joined(separator: "|")
+        if let lastRegistration, lastRegistration.key == key, Date().timeIntervalSince(lastRegistration.date) < 3600 {
+            return defaults.bool(forKey: modeKey)
+        }
+        lastRegistration = nil
+        do {
+            let remote = try await TrackerAPIClient.shared.registerPlanDevice(
+                token: token, environment: environment, alerts: enabled, backend: backend)
+            defaults.set(remote, forKey: modeKey)
+            if enabled && !remote {
+                warning = "Push alerts unavailable. Using local reminders until the next sync."
+            } else {
+                lastRegistration = (key, Date())
+            }
+            return remote
+        } catch {
+            if warning == nil { warning = "Couldn’t update iPhone alerts. Tracker will retry when connected." }
+            return defaults.bool(forKey: modeKey)
+        }
+    }
+#endif
+
     struct Destination: Equatable {
         let day: Date
         let minute: Int
@@ -88,8 +129,7 @@ final class PlanReminders {
 
     private func reconcile(_ sync: SyncController) async {
         let center = UNUserNotificationCenter.current()
-        let enabled = !AppSettings.shared.usesLocalTestData &&
-            (UserDefaults.standard.object(forKey: Self.preference) as? Bool ?? true)
+        let enabled = Self.alertsEnabled
         warning = nil
         var upcoming: [PlanReminder] = []
         if enabled {
@@ -110,6 +150,16 @@ final class PlanReminders {
                 upcoming = []
             }
         }
+#if os(iOS)
+        if await registerPhone(sync, enabled: enabled) {
+            // The server owns synced starts. Keep local fallback for a brand
+            // new offline day until its first revision has been confirmed.
+            upcoming = upcoming.filter {
+                let plan = sync.plans.plan(for: $0.day)
+                return plan.revision == 0 && plan.conflict == nil
+            }
+        }
+#endif
         let pendingRequests = await center.pendingNotificationRequests()
         guard pending == nil else { return }
         let changes = PlanReminder.changes(upcoming, pending: pendingRequests)
@@ -128,8 +178,17 @@ final class PlanReminders {
     nonisolated static func handle(_ response: UNNotificationResponse) {
         let request = response.notification.request
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              request.identifier.hasPrefix(PlanReminder.prefix),
               let day = request.content.userInfo["planDate"] as? String else { return }
+        if request.content.userInfo["kind"] as? String == "plan_start",
+           let minute = request.content.userInfo["minute"] as? Int, (0..<1440).contains(minute) {
+            Task { @MainActor in
+                guard alertsEnabled, let date = Date.trackerDateFormatter.date(from: day) else { return }
+                shared.destination = Destination(day: date, minute: minute)
+                await SyncController.shared.refreshPlans(including: day)
+            }
+            return
+        }
+        guard request.identifier.hasPrefix(PlanReminder.prefix) else { return }
         let id = request.identifier
         Task { @MainActor in
             guard !AppSettings.shared.usesLocalTestData,

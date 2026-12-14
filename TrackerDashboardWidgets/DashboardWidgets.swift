@@ -143,7 +143,7 @@ struct DashboardWidgetProvider: TimelineProvider {
         let snapshot = await WidgetSnapshotLoader.shared.loadAvailableSnapshot().map(WidgetDashboardData.timelineSnapshot)
         let now = Date(), sleep = SharedCache.shared.loadHealthSleep(), media = SharedCache.shared.loadMediaSnapshot()
         let usesPlan = [DashboardWidgetOption.focusNow, .upNext, .quickWins, .deepWork, .dailyBrief].contains(option)
-        let plan = usesPlan && snapshot != nil ? SavedTaskPlan.shared(at: now) : SavedTaskPlan()
+        let plan = usesPlan && snapshot != nil ? await WidgetSnapshotLoader.shared.taskPlan(at: now) : SavedTaskPlan()
         let showsScore = option == .dayScore || option == .dailyBrief || option.showsScoreBadge(in: family)
         let score = showsScore ? snapshot.flatMap { SharedCache.shared.loadSleepScores()[$0.date] } : nil
         return WidgetDashboardData.entryDates(snapshot: snapshot, now: now,

@@ -92,6 +92,7 @@ final class TrackerDashboardAppDelegate: NSObject, UIApplicationDelegate, UNUser
     ) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         UserDefaults.standard.set(token, forKey: NudgeNotifications.deviceTokenKey)
+        PlanReminders.shared.refresh(.shared)
         Task {
             await NudgeNotifications.syncRegistrationAndSettings()
         }
@@ -104,11 +105,32 @@ final class TrackerDashboardAppDelegate: NSObject, UIApplicationDelegate, UNUser
         UserDefaults.standard.set(error.localizedDescription, forKey: NudgeNotifications.registrationErrorKey)
     }
 
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        guard userInfo["kind"] as? String == "plan_sync", !AppSettings.shared.usesLocalTestData else {
+            completionHandler(.noData)
+            return
+        }
+        Task { @MainActor in
+            let sync = SyncController.shared
+            await sync.refreshPlans()
+            completionHandler(sync.planSyncError == nil ? .newData : .failed)
+        }
+    }
+
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        if notification.request.content.userInfo["kind"] as? String == "plan_start",
+           !PlanReminders.alertsEnabled {
+            completionHandler([])
+            return
+        }
         NudgeNotifications.presentRewardIfNeeded(notification.request.content.userInfo)
         completionHandler([.banner, .sound])
     }
@@ -210,7 +232,7 @@ enum NudgeNotifications {
         }
     }
 
-    private static var apnsEnvironment: String {
+    static var apnsEnvironment: String {
 #if DEBUG
         "sandbox"
 #else

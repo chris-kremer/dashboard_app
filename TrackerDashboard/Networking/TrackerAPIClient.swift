@@ -35,6 +35,35 @@ actor TrackerAPIClient {
         return try await send(request, responseType: TrackerSnapshot.self)
     }
 
+#if !os(watchOS)
+    func fetchDayPlans(from day: String, backend: String, todayOnly: Bool = false) async throws -> [PlanRecord] {
+        struct Index: Decodable { let plans: [PlanRecord] }
+        guard !usesTestData, settings.apiBaseURL == backend else { throw CancellationError() }
+        var components = URLComponents(url: try baseURL().appendingPathComponent("plans"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: todayOnly ? "date" : "from", value: day)]
+        guard let url = components?.url else { throw APIError.invalidURL }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: todayOnly ? 4 : 10)
+        let result = try await send(request, responseType: Index.self)
+        guard result.plans.allSatisfy({ $0.valid && (todayOnly ? $0.date == day : $0.date >= day) }) else {
+            throw APIError.invalidResponse
+        }
+        return result.plans
+    }
+
+    func uploadPlan(_ record: PlanRecord, backend: String) async throws -> PlanRecord {
+        guard !usesTestData, settings.apiBaseURL == backend else { throw CancellationError() }
+        return try await sendJSON(record, method: "PUT", path: "plans/" + record.date, responseType: PlanRecord.self)
+    }
+
+    func registerPlanDevice(token: String, environment: String, alerts: Bool, backend: String) async throws -> Bool {
+        struct Device: Encodable { let token, environment: String; let alerts: Bool }
+        struct Registration: Decodable { let enabled: Bool }
+        guard !usesTestData, settings.apiBaseURL == backend else { throw CancellationError() }
+        let device = Device(token: token, environment: environment, alerts: alerts)
+        return try await sendJSON(device, method: "PUT", path: "plans/device", responseType: Registration.self).enabled
+    }
+#endif
+
     func createTask(_ request: CreateTaskRequest) async throws -> ScheduleItem {
         try await sendJSON(request, method: "POST", path: "tasks", responseType: ScheduleItem.self)
     }
@@ -136,7 +165,7 @@ actor TrackerAPIClient {
         responseType: Response.Type
     ) async throws -> Response {
         var request = URLRequest(url: try baseURL().appendingPathComponent(path))
-        if path == "sleep" || path == "health/sleep" { request.timeoutInterval = 12 }
+        if path.hasPrefix("plans/") || path == "sleep" || path == "health/sleep" { request.timeoutInterval = 12 }
         request.httpMethod = method
         request.httpBody = try TrackerJSON.encoder.encode(body)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

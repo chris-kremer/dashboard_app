@@ -4,6 +4,7 @@ export interface Env {
   GOOGLE_SERVICE_ACCOUNT_JSON: string;
   SPREADSHEET_ID: string;
   NUDGE_COORDINATOR: DurableObjectNamespace;
+  DAY_PLAN_COORDINATOR: DurableObjectNamespace;
   PROJECT_COORDINATOR: DurableObjectNamespace;
   AI?: Ai;
   APNS_KEY_ID?: string;

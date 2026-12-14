@@ -30,7 +30,7 @@ enum PlanKind: String, Codable, CaseIterable {
     }
 }
 
-/// A plan is a local intention. It never writes to the schedule or starts a timer.
+/// A plan describes intended time. It never writes to the schedule or starts a timer.
 struct PlanBlock: Codable, Equatable, Identifiable {
     var id = UUID()
     var kind: PlanKind
@@ -117,8 +117,30 @@ struct PlanBlock: Codable, Equatable, Identifiable {
     }
 }
 
+struct PlanRecord: Codable, Equatable {
+    let date: String
+    let revision: Int
+    let blocks: [PlanBlock]
+
+    var valid: Bool {
+        guard let day = Date.trackerDateFormatter.date(from: date) else { return false }
+        return Date.trackerDateFormatter.string(from: day) == date && revision > 0 &&
+            blocks.allSatisfy(\.valid) && Set(blocks.map(\.id)).count == blocks.count
+    }
+}
+
 @Observable
 final class DayPlan {
+    private struct Stored: Codable {
+        let revision: Int
+        let pending: Bool
+        let blocks: [PlanBlock]
+    }
+
+    private(set) var revision = 0
+    private(set) var pending = false
+    private(set) var conflict: PlanRecord?
+
     private let file: URL?
     private(set) var saved: [PlanBlock] = []
     private(set) var blocks: [PlanBlock] = []
@@ -133,7 +155,17 @@ final class DayPlan {
         guard let file else { loadFailed = true; return }
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         do {
-            let data = try TrackerJSON.decoder.decode([PlanBlock].self, from: Data(contentsOf: file))
+            let bytes = try Data(contentsOf: file)
+            let data: [PlanBlock]
+            if let stored = try? TrackerJSON.decoder.decode(Stored.self, from: bytes) {
+                data = stored.blocks
+                revision = stored.revision
+                pending = stored.pending
+            } else {
+                // Older releases stored just the array. Never publish an empty legacy file.
+                data = try TrackerJSON.decoder.decode([PlanBlock].self, from: bytes)
+                pending = !data.isEmpty
+            }
             guard data.allSatisfy(\.valid), Set(data.map(\.id)).count == data.count else { loadFailed = true; return }
             saved = data.sorted(by: PlanBlock.ordered)
             blocks = saved
@@ -200,12 +232,53 @@ final class DayPlan {
     func undo() { if let previous = undoStack.popLast() { blocks = previous } }
     func revert() { replace(saved) }
 
-    func save() throws {
+    private func persist(_ next: [PlanBlock], revision: Int, pending: Bool) throws {
         guard let file, !loadFailed else { throw CocoaError(.fileWriteUnknown) }
-        let data = try TrackerJSON.encoder.encode(blocks)
+        let data = try TrackerJSON.encoder.encode(Stored(revision: revision, pending: pending, blocks: next))
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: file, options: .atomic)
-        saved = blocks
+        self.revision = revision
+        self.pending = pending
+        saved = next
+        conflict = nil
+    }
+
+    func save() throws {
+        guard conflict == nil else { throw APIError.invalidResponse }
+        try persist(blocks, revision: revision, pending: true)
+        undoStack.removeAll()
+    }
+
+    /// The upload may finish after another Save or a new, unsaved drag.
+    func acknowledge(_ record: PlanRecord, sent: PlanRecord) throws {
+        guard record.valid, record.date == sent.date, record.blocks == sent.blocks,
+              record.revision > sent.revision, revision == sent.revision else { throw APIError.invalidResponse }
+        try persist(saved, revision: record.revision, pending: saved != sent.blocks)
+    }
+
+    @discardableResult
+    func receive(_ record: PlanRecord) throws -> Bool {
+        guard record.valid else { throw APIError.invalidResponse }
+        guard !loadFailed, record.revision > revision else { return false }
+        if record.blocks == saved {
+            // Covers a lost response after a successful write.
+            try persist(saved, revision: record.revision, pending: false)
+        } else if pending || changed {
+            conflict = record
+            return false
+        } else {
+            try persist(record.blocks.sorted(by: PlanBlock.ordered), revision: record.revision, pending: false)
+            blocks = saved
+            undoStack.removeAll()
+        }
+        return true
+    }
+
+    func resolve(useRemote: Bool) throws {
+        guard let conflict else { return }
+        let next = useRemote ? conflict.blocks.sorted(by: PlanBlock.ordered) : blocks
+        try persist(next, revision: conflict.revision, pending: !useRemote)
+        blocks = saved
         undoStack.removeAll()
     }
 }
@@ -215,6 +288,13 @@ final class DayPlanBook {
     private let cache: SharedCache
     private let scope: String
     private var indexed = false
+    let backend: String?
+    var pendingWrites: [PlanRecord] {
+        plans.compactMap { day, plan in
+            guard plan.pending, !plan.loadFailed, plan.conflict == nil else { return nil }
+            return PlanRecord(date: day, revision: plan.revision, blocks: plan.saved)
+        }.sorted { $0.date < $1.date }
+    }
 
     /// Only a saved, nonempty plan changes today's task list. Match rollover
     /// rows by the same identity the Planner uses when filling its tray.
@@ -236,7 +316,7 @@ final class DayPlanBook {
                 guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
                 for file in files where file.hasPrefix(prefix) && file.hasSuffix(".json") {
                     let day = String(file.dropFirst(prefix.count).dropLast(5))
-                    if day.count == 10 && day >= today { _ = plan(for: day) }
+                    if day.count == 10 { _ = plan(for: day) }
                 }
             }
             indexed = true
@@ -246,6 +326,7 @@ final class DayPlanBook {
 
     init(cache: SharedCache, settings: AppSettings) {
         self.cache = cache
+        backend = settings.usesLocalTestData ? nil : settings.apiBaseURL
         scope = settings.usesLocalTestData ? "demo" : SHA256.hash(data: Data(settings.apiBaseURL.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 

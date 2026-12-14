@@ -81,6 +81,9 @@ struct TimelineView: View {
                 navigation.timelinePlanDate = nil
             }
             .task(id: dateKey) { await loadDay() }
+            .task(id: dateKey) {
+                if !isToday { await sync.refreshPlans(including: dateKey) }
+            }
         }
     }
 

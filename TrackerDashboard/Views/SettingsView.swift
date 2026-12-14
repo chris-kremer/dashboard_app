@@ -4,7 +4,6 @@ struct SettingsView: View {
     @Environment(SyncController.self) private var sync
     @Environment(MediaSyncController.self) private var mediaSync
     @State private var settings = AppSettings.shared
-    @State private var token = AppSettings.shared.apiToken
     @State private var nudgeStatus: String?
 
     var body: some View {
@@ -132,16 +131,16 @@ struct SettingsView: View {
                 }
                 .disabled(settings.usesLocalTestData)
 
-                if !settings.usesLocalTestData {
-                    Section {
-                        NavigationLink {
-                            AdvancedSettingsView(settings: settings)
-                        } label: {
-                            Label("Advanced", systemImage: "slider.horizontal.3")
-                        }
-                    } footer: {
-                        Text("API, token, and spreadsheet configuration.")
+                Section {
+                    NavigationLink {
+                        AdvancedSettingsView(settings: settings)
+                    } label: {
+                        Label(settings.usesLocalTestData ? "Connect to backend" : "Advanced", systemImage: "slider.horizontal.3")
                     }
+                } footer: {
+                    Text(settings.usesLocalTestData
+                         ? "Connect with your own Tracker token to sync saved plans and tasks. Test data stays separate."
+                         : "API, token, and spreadsheet configuration.")
                 }
             }
             .navigationTitle("Settings")
@@ -152,28 +151,93 @@ struct SettingsView: View {
 }
 
 private struct AdvancedSettingsView: View {
+    @Environment(SyncController.self) private var sync
+    @Environment(MediaSyncController.self) private var mediaSync
     @Bindable var settings: AppSettings
+    @State private var baseURL: String
     @State private var token = AppSettings.shared.apiToken
+    @State private var connecting = false
+    @State private var connectionError: String?
+    @State private var connected = false
+
+    init(settings: AppSettings) {
+        self.settings = settings
+        _baseURL = State(initialValue: settings.apiBaseURL)
+    }
 
     var body: some View {
         Form {
-            Section("API") {
-                TextField("Base URL", text: $settings.apiBaseURL)
+            Section("Tracker backend") {
+                TextField("Server URL", text: $baseURL)
                     .trackerURLInput()
+                    .onChange(of: baseURL) { _, _ in token = "" }
                 SecureField("API token", text: $token)
-                    .onSubmit { settings.apiToken = token }
-                Button("Save token") {
-                    settings.apiToken = token
+                    .onSubmit { connect() }
+                Text("Use the existing token for your tracker backend. It is stored securely in this device’s Keychain.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(action: connect) {
+                    if connecting {
+                        HStack { ProgressView().controlSize(.small); Text("Connecting…") }
+                    } else {
+                        Text("Connect and sync")
+                    }
+                }
+                .disabled(connecting || sync.isRefreshing || mediaSync.isRefreshing || sync.projectBusy
+                    || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if let connectionError {
+                    Text(connectionError).foregroundStyle(.red).textSelection(.enabled)
+                }
+                if connected {
+                    Label("Connected to backend", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(TrackerStyle.accent)
                 }
             }
+            .disabled(connecting)
 
             Section("Sheet") {
                 TextField("Spreadsheet ID", text: $settings.spreadsheetID)
                     .trackerPlainInput()
             }
         }
-        .navigationTitle("Advanced")
         .trackerInlineNavigationTitle()
+        .navigationTitle("Backend connection")
+    }
+
+    private func connect() {
+        let enteredToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let enteredURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !connecting, !enteredToken.isEmpty,
+              !sync.isRefreshing, !mediaSync.isRefreshing, !sync.projectBusy else { return }
+        guard let url = URL(string: enteredURL), url.scheme?.lowercased() == "https",
+              url.host != nil, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
+            connectionError = "Enter the HTTPS address of your Tracker backend."
+            return
+        }
+        connecting = true
+        connected = false
+        connectionError = nil
+        Task {
+            defer { connecting = false }
+            do {
+                // Verify read-only access before storing the token or changing data mode.
+                let candidate = TrackerAPIClient(settings: settings, usesTestData: false,
+                    tokenOverride: enteredToken, baseURLOverride: enteredURL)
+                _ = try await candidate.fetchSnapshot()
+                try settings.connectToBackend(baseURL: enteredURL, token: enteredToken)
+                sync.reloadConnectionData()
+                mediaSync.reloadConnectionData()
+#if os(iOS)
+                SleepReminderScheduler.requestAuthorization()
+                NudgeNotifications.registerForRemoteNotifications()
+#endif
+                await sync.refresh()
+                await mediaSync.refresh(date: sync.snapshot.date)
+                connected = sync.syncState.lastError == nil
+                connectionError = sync.syncState.lastError
+            } catch {
+                connectionError = error.localizedDescription
+            }
+        }
     }
 }
 

@@ -29,7 +29,7 @@ interface ActiveSource {
   suppressedByProductiveTask?: boolean;
 }
 
-interface DeviceRegistration {
+export interface DeviceRegistration {
   token: string;
   environment: DeviceEnvironment;
   updatedAt: number;
@@ -1430,7 +1430,7 @@ export function rewardAlert(
   return messages[Math.min(messages.length - 1, Math.floor(random() * messages.length))]!;
 }
 
-function hasAPNsConfiguration(env: Env): boolean {
+export function hasAPNsConfiguration(env: Env): boolean {
   return Boolean(env.APNS_KEY_ID && env.APNS_TEAM_ID && env.APNS_PRIVATE_KEY && env.APNS_TOPIC);
 }
 
@@ -1566,11 +1566,12 @@ function formatCoverageMinutes(minutes: number): string {
 
 let cachedProviderToken: { value: string; createdAt: number; key: string } | undefined;
 
-async function sendAPNs(
+export async function sendAPNs(
   env: Env,
   device: DeviceRegistration,
   payload: unknown,
-  pushType: "alert" | "liveactivity" = "alert"
+  pushType: "alert" | "liveactivity" | "background" = "alert",
+  delivery?: { collapse: string; expires: number }
 ): Promise<{ ok: boolean; status: number; reason?: string }> {
   const providerToken = await apnsProviderToken(env);
   const host = device.environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com";
@@ -1579,8 +1580,9 @@ async function sendAPNs(
     headers: {
       authorization: `bearer ${providerToken}`,
       "apns-push-type": pushType,
-      "apns-priority": "10",
-      "apns-expiration": "0",
+      "apns-priority": pushType === "background" ? "5" : "10",
+      "apns-expiration": delivery ? String(Math.floor(delivery.expires / 1000)) : "0",
+      ...(delivery ? { "apns-collapse-id": delivery.collapse } : {}),
       "apns-topic": pushType === "liveactivity"
         ? `${env.APNS_TOPIC!}.push-type.liveactivity`
         : env.APNS_TOPIC!

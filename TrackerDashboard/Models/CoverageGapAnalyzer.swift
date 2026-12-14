@@ -60,6 +60,10 @@ struct CoverageGapAnalyzer {
         mergedIntervals.reduce(0) { $0 + max(0, $1.end - $1.start) }
     }
 
+    var loggedRanges: [Range<Int>] {
+        mergedIntervals.map { $0.start..<$0.end }
+    }
+
     var gaps: [CoverageGap] {
         let intervals = coverageIntervals
             .filter { $0.end > 0 && $0.start < coverageEndMinute }

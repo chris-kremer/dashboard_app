@@ -187,6 +187,9 @@ struct PlannerBoard: View {
     var body: some View {
         VStack(spacing: compact ? 10 : 16) {
             header
+            if !plan.loadFailed {
+                ProjectedScoreView(day: day, plan: plan, drag: drag, compact: compact)
+            }
             if let warning = PlanReminders.shared.warning, plan.saved.contains(where: { $0.kind == .task }) {
                 Label(warning, systemImage: "bell.slash").font(.caption).foregroundStyle(.orange)
             }

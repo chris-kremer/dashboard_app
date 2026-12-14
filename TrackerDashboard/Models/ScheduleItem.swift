@@ -124,6 +124,12 @@ extension ScheduleItem {
         return estimate - Int(min(Double(estimate), elapsedMinutes))
     }
 
+    /// Shared by planning and scoring so rollover rows count as one task.
+    var logicalTaskKey: String {
+        let stable = taskId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return stable.isEmpty ? "row:" + id : "task:" + stable
+    }
+
     var isOpenDisplayTask: Bool {
         !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && status != .done

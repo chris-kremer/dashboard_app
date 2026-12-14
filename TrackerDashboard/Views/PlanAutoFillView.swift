@@ -39,6 +39,7 @@ struct PlanAutoFillView: View {
                     Text(day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
+                ProjectedScoreView(day: day, plan: plan, suggestion: result.choices.map(\.block), compact: true)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         controls
@@ -63,7 +64,7 @@ struct PlanAutoFillView: View {
             .background(TrackerStyle.background)
         }
 #if os(macOS)
-        .frame(width: 455, height: 565)
+        .frame(width: 455, height: 620)
 #else
         .presentationDetents([.large])
         .presentationBackground(TrackerStyle.background)

@@ -180,6 +180,65 @@ struct LocalTestStoreTests {
         precondition(value, message)
     }
 
+    static func testDayProjection() {
+        let date = "2026-10-29"
+        let midnight = Date.trackerDateFormatter.date(from: date)!
+        let now = midnight.addingTimeInterval(12 * 3600)
+        let done = ScheduleItem(id: "a", rowNumber: 1, date: date, task: "Study", category: "Learning",
+                                adjustedPriority: 3, start: "07:00", stop: "10:00", status: .done, taskId: "stable")
+        let sport = ScheduleItem(id: "b", rowNumber: 2, date: date, task: "Cycle", category: " Sports ",
+                                 estimateMinutes: 60, adjustedPriority: 6, status: .open, taskId: "bike")
+        let other = ScheduleItem(id: "c", rowNumber: 3, date: date, task: "Read", category: "Study",
+                                 adjustedPriority: 3, status: .open)
+        let sleep = SleepEntry(date: date, sleepHours: 8, alarmTime: nil, oversleptHours: nil,
+                               sleepStart: "23:00", plannedWake: nil, actualWake: "08:00")
+        let coverage = CoverageGapAnalyzer(date: date, schedule: [done, sport, other], freeTime: [],
+                                           healthSleep: nil, manualSleep: sleep, now: now)
+        let real = DayScore(coverage: coverage, sleepScore: 90)
+        let input = DayProjection(coverage: coverage, sleepScore: 90)
+        let base = input.project([])
+        check(base.score == input.baseline && base.minutes == 600 && base.score.loggedPercent == 42 &&
+              real.loggedPercent == 83 && base.score.sleepPoints == 18 && base.score.taskPoints == 8,
+              "Projection uses 24 hours, merging actual sleep and work without changing Today's elapsed denominator")
+        let lunch = PlanBlock.preset(.lunch).moved(to: 720)
+        let cycle = PlanBlock.task(sport, now: now).moved(to: 735)
+        let preview = input.project([lunch], preview: cycle)
+        check(preview.minutes == 675 && preview.score.loggedPoints == 16 && preview.score.completedPriority == 9 &&
+              preview.score.taskPoints == 23 && preview.score.workoutPoints == 15 && preview.score.sleepValue == 90 &&
+              preview.score.total == 72 && preview.tasks.map(\.title) == ["Cycle"],
+              "Hover previews the sports category, AP completion and nonoverlapping coverage")
+        let placed = input.project([lunch, cycle])
+        check(placed.score == preview.score && input.project([lunch]).minutes == 645,
+              "Dropping matches the preview and cancelling or removing reverts the projection")
+        let moved = input.project([lunch, cycle], preview: cycle.moved(to: 840))
+        check(moved.minutes == 705 && moved.score.workoutPoints == 15, "Moving uses only the new location")
+        let past = cycle.moved(to: 620)
+        check(input.project([past]).score == base.score && input.project([cycle.moved(to: 690)]).minutes == 630,
+              "Missed time earns nothing and a block in progress contributes only remaining minutes")
+        var event = PlanBlock.preset(.custom).moved(to: 850)
+        event.title = "sportS"
+        let extra = input.project([event, cycle, cycle, PlanBlock.task(done, now: now).moved(to: 1000)])
+        check(extra.tasks.count == 1 && extra.score.taskPoints == 23 && extra.score.workoutPoints == 15 &&
+              input.project([event]).score.workedOut, "Custom Sports labels, repeated tasks and workouts count only once")
+        check(real == DayScore(coverage: coverage, sleepScore: 90), "Projection never mutates actual score or task status")
+        var workout = done
+        workout.category = "Fitness"
+        let recorded = CoverageGapAnalyzer(date: date, schedule: [workout, sport, other], freeTime: [],
+                                           healthSleep: nil, manualSleep: sleep, now: now)
+        let trained = DayProjection(coverage: recorded, sleepScore: nil)
+        check(trained.baseline.workedOut && trained.project([cycle]).workout == nil,
+              "A recorded workout stays credited without a second bonus")
+        var tomorrow = sport
+        tomorrow.date = "2026-10-30"
+        tomorrow.adjustedPriority = 9
+        let future = CoverageGapAnalyzer(date: tomorrow.date, schedule: [done, sport, tomorrow, other],
+                                         freeTime: [], healthSleep: nil, manualSleep: sleep, now: now)
+        let next = DayProjection(coverage: future, sleepScore: nil).project([cycle.moved(to: 360)])
+        check(next.minutes == 60 && next.score.sleepValue == 80 && next.score.completedPriority == 9 &&
+              next.score.totalPriority == 12 && next.score.workedOut, "Future dates use the tray pool, deduplicate rollover and keep default sleep")
+        print("Live planner projection, drag previews, sports, sleep, priority and time coverage checks passed")
+    }
+
     static func testPlanAutoFill(directory: URL) throws {
         let day = Date.trackerDateFormatter.date(from: "2026-10-29")!
         let now = day.addingTimeInterval(8 * 3600 + 60)
@@ -636,6 +695,7 @@ struct LocalTestStoreTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
         try testDayPlan(directory: directory)
         try testPlanAutoFill(directory: directory)
+        testDayProjection()
         try testPlanningInvitation(directory: directory)
         try testPlanReminders(directory: directory.appendingPathComponent("plan-alerts"))
         let store = LocalTestStore(directory: directory)

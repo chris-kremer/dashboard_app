@@ -15,6 +15,17 @@ In **Timeline**, the Plan row shows saved blocks in gray with dotted borders. Se
 
 Planning never starts a timer, records a meal, changes Calendar, completes a task, fills a logging gap or awards Day Score points. Log actual activity as usual.
 
+## Projected Day Score
+
+For today and future dates, drag a block over the grid to see the projected score before you drop it. Tap the score to see the tasks it assumes you’ll finish, coverage, sleep and workout. **From plan** is the gain over a full day with only the activity already recorded. **From auto-fill** is the additional gain over the current draft. Both use the same point limits and rounding as Day Score.
+
+- **Logged time** covers a 24-hour day. Today uses recorded time through now plus the remaining parts of all planned blocks. Moving a block replaces its old position. Overlap counts once and missed blocks earn no credit.
+- **Priority** assumes you finish every remaining planned to-do. A completed task contributes only once. Future days use the open tasks available in the tray, including today’s unfinished work.
+- **Sleep** keeps the selected day’s recorded score, or 80 if unavailable.
+- **Workout** counts an existing workout, a planned Sports to-do, or a block named Sports. The other workout category names in [Day Score](day-score.md) work too. The bonus is capped at 15.
+
+The projection is local. Previewing a block has no effect on actual scores, logs, saved plans or alerts.
+
 ## Auto-fill
 
 In **Planner → To-dos**, choose **Auto-fill** for today or a future date. First place any breaks or meals and import any Calendar events that should stay clear. Auto-fill only sees the blocks on the grid. It does not read Calendar.

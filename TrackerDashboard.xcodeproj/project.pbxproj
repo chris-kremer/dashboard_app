@@ -28,9 +28,11 @@
 		A2000000000000000000000A /* TrackerSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000A /* TrackerSnapshot.swift */; };
 		DC4100000000000000000000 /* DayPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4000000000000000000000 /* DayPlan.swift */; };
 		DC8100000000000000000000 /* PlanAutoFill.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC8000000000000000000000 /* PlanAutoFill.swift */; };
+		DC9100000000000000000000 /* DayProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9000000000000000000000 /* DayProjection.swift */; };
 		DA4100000000000000000000 /* DayScore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4000000000000000000000 /* DayScore.swift */; };
 		DC4200000000000000000000 /* DayPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4000000000000000000000 /* DayPlan.swift */; };
 		DC8200000000000000000000 /* PlanAutoFill.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC8000000000000000000000 /* PlanAutoFill.swift */; };
+		DC9200000000000000000000 /* DayProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9000000000000000000000 /* DayProjection.swift */; };
 		DA4200000000000000000000 /* DayScore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4000000000000000000000 /* DayScore.swift */; };
 		C02000000000000000000001 /* CoverageGapAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01000000000000000000001 /* CoverageGapAnalyzer.swift */; };
 		A2000000000000000000000B /* SyncState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000B /* SyncState.swift */; };
@@ -46,6 +48,7 @@
 		DC4100000000000000000002 /* PlannerGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4000000000000000000002 /* PlannerGrid.swift */; };
 		DC4100000000000000000003 /* PlannerEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4000000000000000000003 /* PlannerEditor.swift */; };
 		DC8100000000000000000003 /* PlanAutoFillView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC8000000000000000000003 /* PlanAutoFillView.swift */; };
+		DC9100000000000000000003 /* ProjectedScoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9000000000000000000003 /* ProjectedScoreView.swift */; };
 		DA4100000000000000000001 /* DayScoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4000000000000000000001 /* DayScoreView.swift */; };
 		A20000000000000000000013 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* TodayView.swift */; };
 		A20000000000000000000014 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* TasksView.swift */; };
@@ -178,6 +181,7 @@
 		DC4200000000000000000002 /* PlannerGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4000000000000000000002 /* PlannerGrid.swift */; };
 		DC4200000000000000000003 /* PlannerEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4000000000000000000003 /* PlannerEditor.swift */; };
 		DC8200000000000000000003 /* PlanAutoFillView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC8000000000000000000003 /* PlanAutoFillView.swift */; };
+		DC9200000000000000000003 /* ProjectedScoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9000000000000000000003 /* ProjectedScoreView.swift */; };
 		DA4200000000000000000001 /* DayScoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4000000000000000000001 /* DayScoreView.swift */; };
 		F52000000000000000000009 /* SleepEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001D /* SleepEditView.swift */; };
 		F5200000000000000000000A /* TaskRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5100000000000000000000A /* TaskRowView.swift */; };
@@ -272,6 +276,7 @@
 		A1000000000000000000000A /* TrackerSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerSnapshot.swift; sourceTree = "<group>"; };
 		DC4000000000000000000000 /* DayPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayPlan.swift; sourceTree = "<group>"; };
 		DC8000000000000000000000 /* PlanAutoFill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanAutoFill.swift; sourceTree = "<group>"; };
+		DC9000000000000000000000 /* DayProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayProjection.swift; sourceTree = "<group>"; };
 		DA4000000000000000000000 /* DayScore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayScore.swift; sourceTree = "<group>"; };
 		C01000000000000000000001 /* CoverageGapAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverageGapAnalyzer.swift; sourceTree = "<group>"; };
 		A1000000000000000000000B /* SyncState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncState.swift; sourceTree = "<group>"; };
@@ -287,6 +292,7 @@
 		DC4000000000000000000002 /* PlannerGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerGrid.swift; sourceTree = "<group>"; };
 		DC4000000000000000000003 /* PlannerEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerEditor.swift; sourceTree = "<group>"; };
 		DC8000000000000000000003 /* PlanAutoFillView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanAutoFillView.swift; sourceTree = "<group>"; };
+		DC9000000000000000000003 /* ProjectedScoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectedScoreView.swift; sourceTree = "<group>"; };
 		DA4000000000000000000001 /* DayScoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayScoreView.swift; sourceTree = "<group>"; };
 		A10000000000000000000013 /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
@@ -439,6 +445,7 @@
 				A1000000000000000000000A /* TrackerSnapshot.swift */,
 				DC4000000000000000000000 /* DayPlan.swift */,
 				DC8000000000000000000000 /* PlanAutoFill.swift */,
+				DC9000000000000000000000 /* DayProjection.swift */,
 				DA4000000000000000000000 /* DayScore.swift */,
 				C01000000000000000000001 /* CoverageGapAnalyzer.swift */,
 				A1000000000000000000000B /* SyncState.swift */,
@@ -488,6 +495,7 @@
 				DC4000000000000000000002 /* PlannerGrid.swift */,
 				DC4000000000000000000003 /* PlannerEditor.swift */,
 				DC8000000000000000000003 /* PlanAutoFillView.swift */,
+				DC9000000000000000000003 /* ProjectedScoreView.swift */,
 				DA4000000000000000000001 /* DayScoreView.swift */,
 				A10000000000000000000013 /* TodayView.swift */,
 				A10000000000000000000014 /* TasksView.swift */,
@@ -771,6 +779,7 @@
 				A2000000000000000000000A /* TrackerSnapshot.swift in Sources */,
 				DC4100000000000000000000 /* DayPlan.swift in Sources */,
 				DC8100000000000000000000 /* PlanAutoFill.swift in Sources */,
+				DC9100000000000000000000 /* DayProjection.swift in Sources */,
 				DA4100000000000000000000 /* DayScore.swift in Sources */,
 				C02000000000000000000001 /* CoverageGapAnalyzer.swift in Sources */,
 				A2000000000000000000000B /* SyncState.swift in Sources */,
@@ -791,6 +800,7 @@
 				DC4100000000000000000002 /* PlannerGrid.swift in Sources */,
 				DC4100000000000000000003 /* PlannerEditor.swift in Sources */,
 				DC8100000000000000000003 /* PlanAutoFillView.swift in Sources */,
+				DC9100000000000000000003 /* ProjectedScoreView.swift in Sources */,
 				DA4100000000000000000001 /* DayScoreView.swift in Sources */,
 				A20000000000000000000013 /* TodayView.swift in Sources */,
 				A20000000000000000000014 /* TasksView.swift in Sources */,
@@ -874,6 +884,7 @@
 				DC4200000000000000000002 /* PlannerGrid.swift in Sources */,
 				DC4200000000000000000003 /* PlannerEditor.swift in Sources */,
 				DC8200000000000000000003 /* PlanAutoFillView.swift in Sources */,
+				DC9200000000000000000003 /* ProjectedScoreView.swift in Sources */,
 				DA4200000000000000000001 /* DayScoreView.swift in Sources */,
 				F52000000000000000000009 /* SleepEditView.swift in Sources */,
 				F5200000000000000000000A /* TaskRowView.swift in Sources */,
@@ -896,6 +907,7 @@
 				B2000000000000000000000C /* TrackerSnapshot.swift in Sources */,
 				DC4200000000000000000000 /* DayPlan.swift in Sources */,
 				DC8200000000000000000000 /* PlanAutoFill.swift in Sources */,
+				DC9200000000000000000000 /* DayProjection.swift in Sources */,
 				DA4200000000000000000000 /* DayScore.swift in Sources */,
 				C02000000000000000000003 /* CoverageGapAnalyzer.swift in Sources */,
 				B2000000000000000000000D /* SyncState.swift in Sources */,
@@ -1044,7 +1056,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 48;
+				CURRENT_PROJECT_VERSION = 49;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1071,7 +1083,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 48;
+				CURRENT_PROJECT_VERSION = 49;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1100,7 +1112,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 48;
+				CURRENT_PROJECT_VERSION = 49;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1134,7 +1146,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 48;
+				CURRENT_PROJECT_VERSION = 49;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1166,7 +1178,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 48;
+				CURRENT_PROJECT_VERSION = 49;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1196,7 +1208,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 48;
+				CURRENT_PROJECT_VERSION = 49;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;

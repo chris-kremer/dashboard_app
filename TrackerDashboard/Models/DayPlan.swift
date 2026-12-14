@@ -48,10 +48,7 @@ struct PlanBlock: Codable, Equatable, Identifiable {
             && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    static func taskKey(_ task: ScheduleItem) -> String {
-        let id = task.taskId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return id.isEmpty ? "row:" + task.id : "task:" + id
-    }
+    static func taskKey(_ task: ScheduleItem) -> String { task.logicalTaskKey }
 
     static func task(_ task: ScheduleItem, now: Date) -> Self {
         let remaining = task.remainingEstimateMinutes(at: now)

@@ -23,6 +23,12 @@ final class SyncController {
     var projectError: String?
     var projectBusy = false
     var projectToClose: TrackerProject?
+    private(set) var savingSleepDate: String?
+    private(set) var checkingSleep = false
+    private(set) var sleepSaveError: String?
+    private(set) var sleepConflict: SleepEntry?
+    private var sleepRevision = 0
+    private var connectionGeneration = 0
     var healthSleepSyncError: String?
     private(set) var refreshingHealthSleep = false
     private var checkedSleepHistory: String?
@@ -53,17 +59,18 @@ final class SyncController {
         refreshGeneration += 1
         lastRefreshAttempt = Date()
         let generation = refreshGeneration
+        let revision = sleepRevision
         isRefreshing = true
         defer { if generation == refreshGeneration { isRefreshing = false } }
         do {
             let snapshot = try await apiClient.fetchSnapshot(date: date)
             guard generation == refreshGeneration, !Task.isCancelled else { return }
-            self.snapshot = snapshot
+            self.snapshot = mergeSleep(into: snapshot, revision: revision)
             sessionStarts = sessionStarts.filter { id, began in
                 snapshot.openTasks.contains { $0.id == id && $0.stop == nil &&
                     $0.start == Date.trackerTimeFormatter.string(from: began) }
             }
-            try cache.saveSnapshot(snapshot)
+            try cache.saveSnapshot(self.snapshot)
             await refreshHealthSleep(for: date)
             guard generation == refreshGeneration, !Task.isCancelled else { return }
             let importedWorkouts = await importHealthWorkouts(date: date)
@@ -71,8 +78,8 @@ final class SyncController {
             if importedWorkouts {
                 let updatedSnapshot = try await apiClient.fetchSnapshot(date: date)
                 guard generation == refreshGeneration, !Task.isCancelled else { return }
-                self.snapshot = updatedSnapshot
-                try cache.saveSnapshot(updatedSnapshot)
+                self.snapshot = mergeSleep(into: updatedSnapshot, revision: revision)
+                try cache.saveSnapshot(self.snapshot)
             }
             syncState.lastSuccessfulSync = Date()
             syncState.lastError = nil
@@ -132,6 +139,13 @@ final class SyncController {
     }
 
     func reloadConnectionData() {
+        connectionGeneration += 1
+        refreshGeneration += 1
+        isRefreshing = false
+        savingSleepDate = nil
+        checkingSleep = false
+        sleepSaveError = nil
+        sleepConflict = nil
         insights.reset()
         sessionStarts.removeAll()
         snapshot = cache.loadSnapshot() ?? .empty
@@ -171,11 +185,15 @@ final class SyncController {
             }
         }
 #if os(iOS)
+        var checkingHistory = false
+        let connection = connectionGeneration
         do {
             if healthSleep?.date != snapshot.date { healthSleep = snapshot.healthSleep }
             try await HealthKitSleepStore.shared.requestAuthorization()
             guard let day = Date.trackerDateFormatter.date(from: date) else { return }
-            if let sleep = try await HealthKitSleepStore.shared.sleep(for: day) {
+            let local = try await HealthKitSleepStore.shared.sleep(for: day)
+            guard connection == connectionGeneration, !settings.usesLocalTestData else { return }
+            if let sleep = local {
                 if snapshot.date == sleep.date {
                     healthSleep = sleep
                     try cache.saveHealthSleep(sleep)
@@ -189,12 +207,19 @@ final class SyncController {
                 try applySharedHealthSleep()
             }
             if settings.syncHealthSleepEnabled, checkHistory || checkedSleepHistory != date {
+                checkingHistory = true
                 try await syncRecentSleep(before: day) { try await HealthKitSleepStore.shared.sleep(for: $0) }
             }
         } catch is CancellationError {
             return
         } catch {
-            healthSleepSyncError = "Health sleep could not sync. \(error.localizedDescription)"
+            guard connection == connectionGeneration, !Task.isCancelled else { return }
+            let source = checkingHistory ? "Apple Health sleep history" : "Today’s Apple Health sleep"
+            if (error as? URLError)?.code == .timedOut {
+                healthSleepSyncError = "\(source) timed out. Use Sync last 7 days to retry."
+            } else {
+                healthSleepSyncError = "\(source) couldn’t sync. \(error.localizedDescription)"
+            }
         }
 #else
         do { try applySharedHealthSleep() }
@@ -202,21 +227,47 @@ final class SyncController {
 #endif
     }
 
+    // Health reads and timestamped PUTs can safely repeat once. Recheck
+    // consent and connection before retrying and before using the response.
+    private func healthTransfer<Value>(_ operation: () async throws -> Value) async throws -> Value {
+        let connection = connectionGeneration
+        let backend = settings.apiBaseURL
+        func validate() throws {
+            try Task.checkCancellation()
+            guard connection == connectionGeneration, settings.apiBaseURL == backend,
+                  settings.syncHealthSleepEnabled, !settings.usesLocalTestData else { throw CancellationError() }
+        }
+        try validate()
+        let result: Value
+        do {
+            result = try await operation()
+        } catch let error as URLError where [.timedOut, .networkConnectionLost, .cannotConnectToHost].contains(error.code) {
+            try await Task.sleep(for: .milliseconds(400))
+            try validate()
+            result = try await operation()
+        }
+        try validate()
+        return result
+    }
+
     // Keep historical reads out of the current-day cache. Only send days
     // with changed sleep, and retry an interrupted pass on the next refresh.
     func syncRecentSleep(before day: Date, read: (Date) async throws -> HealthSleepEntry?) async throws {
         let backend = settings.apiBaseURL
+        let connection = connectionGeneration
         for offset in 1...6 {
             try Task.checkCancellation()
             guard settings.syncHealthSleepEnabled, !settings.usesLocalTestData, settings.apiBaseURL == backend,
                   let prior = Calendar.current.date(byAdding: .day, value: -offset, to: day) else { return }
             guard let sleep = try await read(prior), sleep.date == Date.trackerDateFormatter.string(from: prior) else { continue }
-            let existing = try await apiClient.fetchHealthSleep(date: sleep.date)
+            guard connection == connectionGeneration, settings.apiBaseURL == backend else { return }
+            let existing = try await healthTransfer { try await apiClient.fetchHealthSleep(date: sleep.date) }
             guard !sleep.hasSameSleepData(as: existing) else { continue }
             try Task.checkCancellation()
             guard settings.syncHealthSleepEnabled, !settings.usesLocalTestData, settings.apiBaseURL == backend else { return }
-            _ = try await apiClient.syncHealthSleep(sleep)
+            _ = try await healthTransfer { try await apiClient.syncHealthSleep(sleep) }
         }
+        guard connection == connectionGeneration else { return }
         checkedSleepHistory = Date.trackerDateFormatter.string(from: day)
     }
 
@@ -240,7 +291,7 @@ final class SyncController {
             healthSleepSyncError = nil
             return
         }
-        let saved = try await apiClient.syncHealthSleep(sleep)
+        let saved = try await healthTransfer { try await apiClient.syncHealthSleep(sleep) }
         if snapshot.date == saved.date {
             snapshot.healthSleep = saved
             snapshot.healthSleepError = nil
@@ -473,17 +524,148 @@ final class SyncController {
         }
     }
 
+    // Older builds stored failed sleep writes as pending operations but never
+    // exposed them. Keep only the newest draft per wake date in the review UI.
+    var sleepDrafts: [SleepRequest] {
+        var seen = Set<String>()
+        return syncState.pendingOperations.reversed().compactMap { operation in
+            guard let request = operation.sleepRequest, seen.insert(request.date).inserted else { return nil }
+            return request
+        }
+    }
+
+    private func clearSleepDraft(_ date: String) {
+        syncState.pendingOperations.removeAll { $0.sleepRequest?.date == date }
+    }
+
+    func discardSleepDraft(_ date: String) {
+        guard savingSleepDate == nil else { return }
+        clearSleepDraft(date)
+        do { try cache.saveSyncState(syncState) }
+        catch { syncState = cache.loadSyncState() }
+    }
+
+    // A snapshot requested before a manual save may complete after the POST.
+    // Keep that save without losing unrelated changes from the refresh.
+    private func mergeSleep(into fresh: TrackerSnapshot, revision: Int) -> TrackerSnapshot {
+        var result = fresh
+        if revision != sleepRevision, fresh.date == snapshot.date {
+            result.sleep = snapshot.sleep
+        }
+        if savingSleepDate != result.date,
+           let draft = sleepDrafts.first(where: { $0.date == result.date }),
+           draft.matches(result.sleep) {
+            clearSleepDraft(result.date)
+        }
+        return result
+    }
+
     @discardableResult
-    func upsertSleep(_ request: SleepRequest) async -> Bool {
-        let succeeded = await perform(kind: .upsertSleep, request: request) {
-            _ = try await apiClient.upsertSleep(request)
-            await refresh(date: request.date)
+    func upsertSleep(_ request: SleepRequest, replacing: SleepEntry? = nil) async -> Bool {
+        guard savingSleepDate == nil else { return false }
+        let connection = connectionGeneration
+        let retry = sleepDrafts.contains { $0.date == request.date }
+        savingSleepDate = request.date
+        sleepSaveError = nil
+        sleepConflict = nil
+        defer {
+            if connection == connectionGeneration {
+                savingSleepDate = nil
+                checkingSleep = false
+            }
+        }
+
+        // Persist before sending so a timeout, dismissal or process exit cannot
+        // lose the entered times. Never replay a manual write automatically.
+        do {
+            let payload = try TrackerJSON.encoder.encode(request)
+            clearSleepDraft(request.date)
+            syncState.pendingOperations.append(PendingOperation(kind: .upsertSleep, payload: payload))
+            try cache.saveSyncState(syncState)
+        } catch {
+            syncState = cache.loadSyncState()
+            sleepSaveError = "Couldn’t keep a local draft. Check available storage and try again."
+            return false
+        }
+
+        do {
+            if retry {
+                checkingSleep = true
+                let existing = try await apiClient.fetchSnapshot(date: request.date, timeout: 8)
+                guard connection == connectionGeneration else { return false }
+                guard existing.date == request.date else { throw APIError.invalidResponse }
+                if let record = existing.sleep {
+                    if request.matches(record) { return confirmSleep(record) }
+                    guard record == replacing else {
+                        sleepConflict = record
+                        sleepSaveError = "A different sleep log is already saved for this date. Review it before replacing it."
+                        return false
+                    }
+                }
+            }
+            checkingSleep = false
+            let saved = try await apiClient.upsertSleep(request)
+            guard connection == connectionGeneration else { return false }
+            guard request.matches(saved) else { throw APIError.invalidResponse }
+            return confirmSleep(saved)
+        } catch {
+            guard connection == connectionGeneration else { return false }
+            // The server may have committed the POST even though its reply was
+            // lost. Check the manual row only, never infer success from Health.
+            if !checkingSleep && Self.uncertainWrite(error) {
+                checkingSleep = true
+                let result = try? await apiClient.fetchSnapshot(date: request.date, timeout: 6)
+                guard connection == connectionGeneration else { return false }
+                if result?.date == request.date, let row = result?.sleep, request.matches(row) {
+                    return confirmSleep(row)
+                }
+            }
+            sleepSaveError = Self.sleepFailure(error)
+            return false
+        }
+    }
+
+    private func confirmSleep(_ entry: SleepEntry) -> Bool {
+        clearSleepDraft(entry.date)
+        sleepRevision += 1
+        if snapshot.date == entry.date {
+            snapshot.sleep = entry
             updateSleepReminder(reminderSnapshot)
         }
-        if succeeded {
-            postSaveConfirmation("Sleep saved")
+        do {
+            if snapshot.date == entry.date { try cache.saveSnapshot(snapshot) }
+            try cache.saveSyncState(syncState)
+        } catch {
+            syncState.lastError = "Sleep saved, but the local cache needs a refresh."
         }
-        return succeeded
+        reloadWidgets()
+        postSaveConfirmation("Sleep saved")
+        if entry.date == Date.trackerDateFormatter.string(from: Date()), snapshot.date != entry.date {
+            Task { await refresh() }
+        }
+        return true
+    }
+
+    private static func uncertainWrite(_ error: Error) -> Bool {
+        if let network = error as? URLError {
+            return [.timedOut, .networkConnectionLost, .badServerResponse].contains(network.code)
+        }
+        if case APIError.httpStatus(let status, _) = error { return status >= 500 || status == 408 }
+        return error is DecodingError || error is APIError
+    }
+
+    private static func sleepFailure(_ error: Error) -> String {
+        if let network = error as? URLError {
+            if network.code == .timedOut { return "The sleep request timed out. Your times are saved on this device. Retry when connected." }
+            return "Couldn’t reach Tracker. Your times are saved on this device. Retry when connected."
+        }
+        if case APIError.httpStatus(let status, _) = error {
+            if status == 401 || status == 403 {
+                return "Tracker rejected the connection. Check your account in Settings. Your draft is on this device."
+            }
+            return "Sleep couldn’t sync (HTTP \(status)). Your draft is on this device."
+        }
+        return "Tracker couldn’t verify the sleep log. Your draft is on this device."
     }
 
     func registerBackgroundRefresh() {
@@ -826,5 +1008,25 @@ final class InsightsHistory {
         }
         request = work
         await work.value
+    }
+}
+
+private extension PendingOperation {
+    var sleepRequest: SleepRequest? {
+        guard kind == .upsertSleep else { return nil }
+        return try? TrackerJSON.decoder.decode(SleepRequest.self, from: payload)
+    }
+}
+
+private extension SleepRequest {
+    func matches(_ row: SleepEntry?) -> Bool {
+        guard let row, row.date == date else { return false }
+        func sameMinutes(_ a: Double?, _ b: Double?) -> Bool {
+            guard let a, let b else { return a == b }
+            return (a * 60).rounded() == (b * 60).rounded()
+        }
+        return row.sleepStart == sleepStart && row.actualWake == actualWake &&
+            row.alarmTime == alarmTime && row.plannedWake == plannedWake &&
+            sameMinutes(sleepHours, row.sleepHours) && sameMinutes(oversleptHours, row.oversleptHours)
     }
 }

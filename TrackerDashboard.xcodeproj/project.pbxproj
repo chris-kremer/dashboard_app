@@ -156,7 +156,7 @@
 		F52000000000000000000006 /* ProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1000000000000000000002 /* ProjectsView.swift */; };
 		F52000000000000000000007 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F51000000000000000000007 /* SettingsView.swift */; };
 		F52000000000000000000008 /* SharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* SharedViews.swift */; };
-		F52000000000000000000009 /* SleepEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F51000000000000000000009 /* SleepEditView.swift */; };
+		F52000000000000000000009 /* SleepEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001D /* SleepEditView.swift */; };
 		F5200000000000000000000A /* TaskRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5100000000000000000000A /* TaskRowView.swift */; };
 		F5200000000000000000000B /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5100000000000000000000B /* TasksView.swift */; };
 		F5200000000000000000000C /* TimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* TimelineView.swift */; };
@@ -308,7 +308,6 @@
 		F51000000000000000000004 /* LogCaffeineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogCaffeineView.swift; sourceTree = "<group>"; };
 		F51000000000000000000005 /* LogFoodView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogFoodView.swift; sourceTree = "<group>"; };
 		F51000000000000000000007 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		F51000000000000000000009 /* SleepEditView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepEditView.swift; sourceTree = "<group>"; };
 		F5100000000000000000000A /* TaskRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskRowView.swift; sourceTree = "<group>"; };
 		F5100000000000000000000B /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		F5100000000000000000000D /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
@@ -541,7 +540,6 @@
 				F51000000000000000000004 /* LogCaffeineView.swift */,
 				F51000000000000000000005 /* LogFoodView.swift */,
 				F51000000000000000000007 /* SettingsView.swift */,
-				F51000000000000000000009 /* SleepEditView.swift */,
 				F5100000000000000000000A /* TaskRowView.swift */,
 				F5100000000000000000000B /* TasksView.swift */,
 				F5100000000000000000000D /* TodayView.swift */,
@@ -978,7 +976,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 37;
+				CURRENT_PROJECT_VERSION = 38;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1005,7 +1003,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 37;
+				CURRENT_PROJECT_VERSION = 38;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1034,7 +1032,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 37;
+				CURRENT_PROJECT_VERSION = 38;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1068,7 +1066,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 37;
+				CURRENT_PROJECT_VERSION = 38;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1100,7 +1098,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 37;
+				CURRENT_PROJECT_VERSION = 38;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1130,7 +1128,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 37;
+				CURRENT_PROJECT_VERSION = 38;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;

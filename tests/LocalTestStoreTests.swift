@@ -46,6 +46,28 @@ final class SavedTaskOfflineRefresh: URLProtocol {
     override func stopLoading() {}
 }
 
+// A scripted, isolated server for lost replies and preflight checks.
+final class SleepTransport: URLProtocol {
+    static var replies: [Result<Data, URLError>] = []
+    static var calls: [String] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.calls.append((request.httpMethod ?? "") + " " + request.url!.path)
+        guard !Self.replies.isEmpty else { fatalError("Unexpected sleep network call") }
+        switch Self.replies.removeFirst() {
+        case .failure(let error):
+            client?.urlProtocol(self, didFailWithError: error)
+        case .success(let data):
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    override func stopLoading() {}
+}
+
 final class ContinualProjectConflict: URLProtocol {
     static var saves = 0
     static var reads = 0
@@ -405,6 +427,7 @@ struct LocalTestStoreTests {
             testStore: LocalTestStore(directory: directory.appendingPathComponent("projects")))
         try await testProjects(api: projectAPI, today: date)
         try await testHealthSleepSync(session: session, settings: settings, directory: directory.appendingPathComponent("health-sleep"), date: date)
+        try await testSleepRecovery(directory: directory.appendingPathComponent("sleep-recovery"), date: date)
         try await testHealthSleepController(session: session, directory: directory.appendingPathComponent("health-controller"), date: date)
         try await testScheduledTaskKeepsToday(session: session, directory: directory.appendingPathComponent("scheduled-task"), date: date)
         try await testProjectConflictRecovery(session: session, directory: directory.appendingPathComponent("project-conflicts"))
@@ -864,6 +887,84 @@ struct LocalTestStoreTests {
             "A future write cannot leak tomorrow's schedule into today's offline cache")
         check(offlineSnapshot.openTasks.contains { $0.rowNumber == 999 } && offline.syncState.pendingOperations.isEmpty,
             "The successful future write stays cached and is not queued for duplicate creation")
+    }
+
+    @MainActor
+    static func testSleepRecovery(directory: URL, date: String) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SleepTransport.self]
+        let defaults = UserDefaults(suiteName: "tracker-sleep-recovery-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { "test" })
+        let api = TrackerAPIClient(session: URLSession(configuration: config), settings: settings,
+            usesTestData: false, tokenOverride: "test", baseURLOverride: "https://sleep.invalid")
+        let cache = SharedCache(directory: directory)
+        let other = PendingOperation(kind: .logFood, payload: Data())
+        try cache.appendPendingOperation(other)
+        func launch() -> SyncController {
+            SyncController(cache: cache, apiClient: api, settings: settings, updateSleepReminder: { _ in })
+        }
+        let controller = launch()
+        controller.projectsLoaded = true
+        let request = SleepRequest(date: date, sleepHours: 8, alarmTime: "07:00",
+            oversleptHours: 0, sleepStart: "23:00", plannedWake: "07:00", actualWake: "07:00")
+        let data = try TrackerJSON.encoder.encode(request)
+        let row = try TrackerJSON.decoder.decode(SleepEntry.self, from: data)
+        let timeout = URLError(.timedOut)
+        SleepTransport.replies = [.success(data)]
+        let saved = await controller.upsertSleep(request)
+        check(saved && SleepTransport.calls == ["POST /sleep"] && cache.loadSnapshot()?.sleep == row,
+              "Confirmed sleep updates the cache without a dashboard or project refresh")
+
+        var snapshot = TrackerSnapshot.empty
+        snapshot.sleep = row
+        let confirmed = try TrackerJSON.encoder.encode(snapshot)
+        SleepTransport.calls = []
+        SleepTransport.replies = [.failure(timeout), .success(confirmed)]
+        let verified = await controller.upsertSleep(request)
+        check(verified && controller.sleepDrafts.isEmpty && SleepTransport.calls == ["POST /sleep", "GET /snapshot"],
+              "A lost reply is confirmed without a second write")
+
+        SleepTransport.calls = []
+        SleepTransport.replies = [.failure(timeout), .failure(timeout)]
+        let missing = await controller.upsertSleep(request)
+        let restored = launch()
+        check(!missing && controller.sleepSaveError?.contains("timed out") == true && restored.sleepDrafts == [request],
+              "Unconfirmed manual times survive restart even with a matching stale local snapshot")
+        SleepTransport.calls = []
+        snapshot.sleep = SleepEntry(date: date, sleepHours: 7, alarmTime: "07:00", oversleptHours: 0,
+            sleepStart: "00:00", plannedWake: "07:00", actualWake: "07:00")
+        SleepTransport.replies = [.success(try TrackerJSON.encoder.encode(snapshot))]
+        let conflict = await restored.upsertSleep(request)
+        check(!conflict && restored.sleepConflict == snapshot.sleep && SleepTransport.calls == ["GET /snapshot"]
+              && restored.sleepDrafts == [request], "Retry preserves a different saved night and retains one draft")
+        SleepTransport.calls = []
+        SleepTransport.replies = [.success(try TrackerJSON.encoder.encode(TrackerSnapshot.empty)), .success(data)]
+        let retried = await restored.upsertSleep(request)
+        check(retried && SleepTransport.calls == ["GET /snapshot", "POST /sleep"] && launch().sleepDrafts.isEmpty,
+              "Retry sends a single write after confirming the row is absent")
+
+        try cache.appendPendingOperation(PendingOperation(kind: .upsertSleep, payload: data))
+        try cache.appendPendingOperation(PendingOperation(kind: .upsertSleep, payload: data))
+        let upgraded = launch()
+        SleepTransport.calls = []
+        SleepTransport.replies = [.success(confirmed)]
+        let recovered = await upgraded.upsertSleep(request)
+        check(recovered && SleepTransport.calls == ["GET /snapshot"]
+              && cache.loadSyncState().pendingOperations.map(\.id) == [other.id],
+              "Legacy sleep drafts reconcile without replaying or clearing other pending entries")
+
+        let day = Date.trackerDateFormatter.date(from: date)!
+        let health = HealthSleepEntry(date: date, intervals: [
+            HealthSleepInterval(id: "night", start: day, end: day.addingTimeInterval(3600))
+        ], source: "healthkit", syncedAt: day)
+        settings.syncHealthSleepEnabled = true
+        SleepTransport.calls = []
+        SleepTransport.replies = [.failure(timeout), .success(try TrackerJSON.encoder.encode(health))]
+        try await upgraded.syncHealthSleepToBackend(health)
+        check(SleepTransport.calls == ["PUT /health/sleep", "PUT /health/sleep"]
+              && upgraded.snapshot.healthSleep == health && upgraded.snapshot.sleep == row,
+              "Health retries a transient timeout while preserving manual sleep")
+        print("Sleep save, recovery, conflict and timeout checks passed")
     }
 
     @MainActor

@@ -25,11 +25,12 @@ actor TrackerAPIClient {
         self.allowsKeychainInteraction = allowsKeychainInteraction
     }
 
-    func fetchSnapshot(date: String = Date.trackerDateFormatter.string(from: Date())) async throws -> TrackerSnapshot {
+    func fetchSnapshot(date: String = Date.trackerDateFormatter.string(from: Date()), timeout: TimeInterval? = nil) async throws -> TrackerSnapshot {
         var components = URLComponents(url: try baseURL().appendingPathComponent("snapshot"), resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "date", value: date)]
         guard let url = components?.url else { throw APIError.invalidURL }
         var request = URLRequest(url: url)
+        if let timeout { request.timeoutInterval = timeout }
         request.cachePolicy = .reloadIgnoringLocalCacheData
         return try await send(request, responseType: TrackerSnapshot.self)
     }
@@ -81,7 +82,7 @@ actor TrackerAPIClient {
         var components = URLComponents(url: try baseURL().appendingPathComponent("health/sleep"), resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "date", value: date)]
         guard let url = components?.url else { throw APIError.invalidURL }
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         let record = try await send(request, responseType: Record.self)
         guard record.sleep == nil || record.sleep?.date == date else { throw APIError.invalidResponse }
         return record.sleep
@@ -135,6 +136,7 @@ actor TrackerAPIClient {
         responseType: Response.Type
     ) async throws -> Response {
         var request = URLRequest(url: try baseURL().appendingPathComponent(path))
+        if path == "sleep" || path == "health/sleep" { request.timeoutInterval = 12 }
         request.httpMethod = method
         request.httpBody = try TrackerJSON.encoder.encode(body)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

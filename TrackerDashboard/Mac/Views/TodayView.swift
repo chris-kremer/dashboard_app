@@ -288,7 +288,13 @@ struct TodayView: View {
                 Divider()
                 let sleep = sync.healthSleep?.totalMinutes ?? sync.snapshot.sleep?.sleepHours.map { Int(($0 * 60).rounded()) }
                 stat("Sleep", icon: "moon.stars.fill", value: sleep.map(TrackerTime.label) ?? "No record", tint: .indigo)
-                if sleep == nil, !AppSettings.shared.usesLocalTestData {
+                if sync.savingSleepDate == sync.snapshot.date {
+                    Label(sync.checkingSleep ? "Checking sleep log…" : "Saving sleep…", systemImage: "icloud.and.arrow.up")
+                        .font(.caption)
+                } else if sync.sleepDrafts.contains(where: { $0.date == sync.snapshot.date }) {
+                    Button("Review sleep draft", systemImage: "icloud.slash") { showingSleep = true }
+                }
+                if sleep == nil, sync.sleepDrafts.isEmpty, !AppSettings.shared.usesLocalTestData {
                     Text(sync.healthSleepSyncError ?? "On iPhone, enable Health sleep sync in Settings, then refresh here.")
                         .font(.caption).foregroundStyle(.secondary)
                 }

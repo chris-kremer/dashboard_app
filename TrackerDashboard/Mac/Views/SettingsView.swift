@@ -62,6 +62,7 @@ struct SettingsView: View {
                 Section("Sync Status") {
                     LabeledContent("Last sync", value: sync.syncState.lastSuccessfulSync?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
                     LabeledContent("Pending writes", value: "\(sync.syncState.pendingOperations.count)")
+                    SleepDraftRows()
                     LabeledContent("Today open tasks", value: "\(SharedCache.shared.loadSnapshot()?.todayOpenTasks.count ?? 0)")
                     if let error = sync.syncState.lastError {
                         Text(error)

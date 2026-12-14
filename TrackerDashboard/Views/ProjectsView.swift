@@ -30,11 +30,13 @@ struct ProjectsOverviewView: View {
                 }
                 if sync.projectsLoaded {
                     // Standalone tasks compete in the same ordering, rather than sitting below every project.
-                    ForEach(rankedIDs, id: \.self) { id in
-                        if id == "__other" {
-                            ProjectSummaryCard(project: nil)
-                        } else if let project = projects.first(where: { $0.id == id }) {
-                            ProjectSummaryCard(project: project)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), alignment: .top)], spacing: 16) {
+                        ForEach(rankedIDs, id: \.self) { id in
+                            if id == "__other" {
+                                ProjectSummaryCard(project: nil)
+                            } else if let project = projects.first(where: { $0.id == id }) {
+                                ProjectSummaryCard(project: project)
+                            }
                         }
                     }
                     if projects.isEmpty && !showClosed {
@@ -51,6 +53,7 @@ struct ProjectsOverviewView: View {
                     ProgressView("Loading projects…").padding()
                 }
             }.padding(.horizontal, 20).padding(.bottom, 20)
+                .trackerContentWidth(1000)
         }
         .refreshable { await sync.refreshProjects() }
         .sheet(isPresented: $creating) { ProjectEditorView() }
@@ -111,7 +114,8 @@ private struct ProjectSummaryCard: View {
                 ProjectDetailView(projectId: project?.id)
             } label: {
                 HStack(alignment: .top, spacing: 10) {
-                    ProjectArtwork(project: project).frame(width: 64, height: 62)
+                    ProjectArtwork(project: project)
+                        .frame(width: 78, height: 72)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(project?.name ?? "Other tasks")
                             .font(.title3.weight(.semibold))
@@ -120,6 +124,13 @@ private struct ProjectSummaryCard: View {
                             .accessibilityAddTraits(.isHeader)
                         ProjectWorkloadLabel(tasks: tasks, today: today)
                             .font(.caption).foregroundStyle(.secondary)
+                        if let project {
+                            let count = sync.projectCatalog.groups.filter { $0.projectId == project.id }.count
+                            if count > 0 {
+                                Label(count == 1 ? "1 group" : "\(count) groups", systemImage: "folder")
+                                    .font(.caption).foregroundStyle(TrackerStyle.accent)
+                            }
+                        }
                         if let deadline = project?.deadline { Text("Due \(deadline)").font(.caption).foregroundStyle(.secondary) }
                         if project?.completionTask != nil { Text("Persistent project").font(.caption).foregroundStyle(.secondary) }
                     }
@@ -137,6 +148,10 @@ private struct ProjectSummaryCard: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(TrackerStyle.accent)
                         .padding(.horizontal, 4)
+                    if let id = sync.projectCatalog.membership(for: next)?.groupId {
+                        Label(sync.projectCatalog.ancestors(of: id).map(\.name).joined(separator: " › "), systemImage: "folder.fill")
+                            .font(.caption).foregroundStyle(.secondary).padding(.top, 6)
+                    }
                     TaskRowView(task: next, compact: true)
                 }
                 .padding(.horizontal, 10)
@@ -179,17 +194,15 @@ struct ProjectDetailView: View {
     @State private var editGroup = false
     @State private var assign = false
     @State private var missing: ScheduleItem?
-    @State private var editingFuture: ScheduleItem?
+    @State private var collapsed = Set<String>()
     @State private var showHistory = false
     @State private var showCloseConfirmation = false
     private var today: String { Date.trackerDateFormatter.string(from: Date()) }
     private var project: TrackerProject? { sync.projectCatalog.projects.first { $0.id == projectId } }
     private var group: ProjectGroup? { sync.projectCatalog.groups.first { $0.id == groupId } }
     private var tasks: [ScheduleItem] { sync.projectCatalog.activeTasks(projectId: projectId, on: today) }
-    private var direct: [ScheduleItem] { tasks.filter { sync.projectCatalog.membership(for: $0)?.groupId == groupId } }
-    private var children: [ProjectGroup] { sync.projectCatalog.groups.filter { $0.projectId == projectId && $0.parentId == groupId }.sorted { $0.name < $1.name } }
-
     var body: some View {
+        let tree = ProjectOutline(catalog: sync.projectCatalog, projectId: projectId, tasks: tasks, inside: groupId)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ProjectSyncStatusView()
@@ -205,9 +218,19 @@ struct ProjectDetailView: View {
                     }
                     .font(.subheadline)
                 }
+                if let project {
+                    HStack(spacing: 14) {
+                        ProjectArtwork(project: project).frame(width: 82, height: 74)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(group?.name ?? project.name).font(.title2.bold())
+                            ProjectWorkloadLabel(tasks: tree.tasks, today: today)
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            Label("\(TrackerTime.label(sync.projectCatalog.loggedMinutes(projectId: project.id, groupId: groupId))) logged",
+                                  systemImage: "clock").font(.caption.weight(.medium)).foregroundStyle(TrackerStyle.accent)
+                        }
+                    }
+                }
                 if let project, groupId == nil {
-                    ProjectWorkloadLabel(tasks: tasks, today: today)
-                        .font(.subheadline).foregroundStyle(.secondary)
                     if let deadline = project.deadline { Label("Due \(deadline)", systemImage: "calendar").font(.caption) }
                     if !project.closed {
                         ForEach(sync.projectCatalog.missingTasks(projectId: project.id, on: today)) { task in
@@ -219,51 +242,43 @@ struct ProjectDetailView: View {
                         }
                     }
                 }
-                if let projectId {
-                    Text("\(TrackerTime.label(sync.projectCatalog.loggedMinutes(projectId: projectId, groupId: groupId))) logged")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                ForEach(children) { child in
-                    Button { groupId = child.id } label: {
-                        let nested = tasks.filter { task in
-                            sync.projectCatalog.ancestors(of: sync.projectCatalog.membership(for: task)?.groupId).contains { $0.id == child.id }
-                        }
-                        HStack(spacing: 12) {
-                            Image(systemName: "folder").foregroundStyle(TrackerStyle.accent)
-                                .frame(width: 38, height: 38).background(TrackerStyle.soft, in: RoundedRectangle(cornerRadius: 10))
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(child.name).font(.subheadline.weight(.semibold))
-                                ProjectWorkloadLabel(tasks: nested, today: today)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.caption)
-                        }.padding(14).background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 16))
-                    }.buttonStyle(.plain)
-                }
-                if direct.contains(where: { $0.date == today }) {
-                    Text("Ready today").font(.subheadline.weight(.semibold))
-                    ForEach(direct.filter { $0.date == today }) { TaskRowView(task: $0) }
-                }
-                if direct.contains(where: { $0.date > today }) {
-                    Text("Upcoming").font(.subheadline.weight(.semibold))
-                    ForEach(direct.filter { $0.date > today }) { task in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(task.date).font(.caption).foregroundStyle(.secondary)
-                            // Future work is editable, not startable before its scheduled day.
-                            Button { editingFuture = task } label: {
-                                HStack { Text(task.task); Spacer(); Text("\(task.sessionEstimateMinutes ?? 0)m").foregroundStyle(.secondary) }
-                            }
-                        }.padding(12).background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                }
-                if direct.isEmpty && children.isEmpty { Text("No open tasks here.").foregroundStyle(.secondary).padding(.vertical) }
                 if project?.closed != true {
-                    HStack {
-                        Button("Add task", systemImage: "plus") { addTask = true }
-                        Spacer()
-                        if projectId != nil { Button("Move existing tasks", systemImage: "folder.badge.plus") { assign = true } }
-                    }.font(.subheadline).padding(.vertical, 8)
+                    HStack(spacing: 14) {
+                        Button { addTask = true } label: {
+                            Label("Add task", systemImage: "plus")
+                                .padding(.horizontal, 12).padding(.vertical, 9)
+                                .foregroundStyle(TrackerStyle.surface).background(TrackerStyle.accent, in: Capsule())
+                        }.buttonStyle(.plain)
+                        if project != nil {
+                            Button(group == nil ? "New group" : "New subgroup", systemImage: "folder.badge.plus") { addGroup = true }
+                                .buttonStyle(.plain).foregroundStyle(TrackerStyle.accent)
+                        }
+                    }.font(.subheadline.weight(.medium))
+                }
+                if !tree.children.isEmpty || !tree.direct.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Image(systemName: "square.grid.2x2.fill").foregroundStyle(TrackerStyle.accent).frame(width: 19)
+                            Text(tree.children.isEmpty ? "Tasks" : "Tasks & groups").font(.headline)
+                            Spacer()
+                            if !tree.children.isEmpty {
+                                let ids = Set(tree.groups.map(\.id))
+                                let expand = !collapsed.isDisjoint(with: ids)
+                                Button(expand ? "Expand all" : "Collapse all") {
+                                    if expand { collapsed.subtract(ids) } else { collapsed.formUnion(ids) }
+                                }.buttonStyle(.plain).foregroundStyle(TrackerStyle.accent).font(.subheadline)
+                            }
+                        }.padding(.bottom, 8)
+                        ProjectBranch(node: tree, today: today, closed: project?.closed == true,
+                                      collapsed: $collapsed, focus: $groupId)
+                    }
+                    .padding(14).background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 18))
+                } else {
+                    Text("No open tasks here.").foregroundStyle(.secondary).padding(.vertical)
+                }
+                if project != nil && project?.closed != true {
+                    Button("Move existing tasks here", systemImage: "arrow.turn.down.right") { assign = true }
+                        .buttonStyle(.plain).foregroundStyle(TrackerStyle.accent).font(.subheadline)
                 }
                 if let project, groupId == nil {
                     DisclosureGroup("History", isExpanded: $showHistory) {
@@ -282,7 +297,7 @@ struct ProjectDetailView: View {
                         if history.isEmpty { Text("No completed tasks yet.").font(.caption).foregroundStyle(.secondary) }
                     }.font(.subheadline)
                 }
-            }.padding(20)
+            }.padding(20).trackerContentWidth(1000)
         }
         .background(TrackerStyle.background)
         .navigationTitle(group?.name ?? project?.name ?? "Other tasks")
@@ -291,14 +306,12 @@ struct ProjectDetailView: View {
         .navigationBarBackButtonHidden(groupId != nil)
 #endif
         .toolbar {
-#if os(iOS)
             if groupId != nil {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: backPlacement) {
                     Button { groupId = group?.parentId } label: { Label("Back", systemImage: "chevron.left") }
                         .accessibilityLabel("Back to parent group")
                 }
             }
-#endif
             ToolbarItem {
                 Menu {
                     if project != nil {
@@ -320,7 +333,6 @@ struct ProjectDetailView: View {
         .sheet(isPresented: $addGroup) { ProjectGroupEditorView(projectId: projectId ?? "", initialParentId: groupId) }
         .sheet(isPresented: $editGroup) { ProjectGroupEditorView(projectId: projectId ?? "", group: group) }
         .sheet(isPresented: $assign) { ProjectTaskAssignmentView(projectId: projectId ?? "", groupId: groupId) }
-        .sheet(item: $editingFuture) { EditTaskView(task: $0) }
         .confirmationDialog("Close this project?", isPresented: $showCloseConfirmation, titleVisibility: .visible) {
             Button("Close project") { setClosed(true) }
         } message: { Text("Tasks remain in the Sheet and in history. Close the project only when you no longer need to work on them.") }
@@ -333,6 +345,14 @@ struct ProjectDetailView: View {
             }
         } message: { Text("\(missing?.task ?? "This task") was last open on \(missing?.date ?? "a prior day"). Historical rows will stay unchanged.") }
     }
+    private var backPlacement: ToolbarItemPlacement {
+#if os(iOS)
+        .topBarLeading
+#else
+        .navigation
+#endif
+    }
+
     private func resolve(_ task: ScheduleItem, _ action: String) {
         missing = nil
         Task { await sync.resolveMissingTask(task, action: action) }
@@ -349,6 +369,7 @@ struct ProjectEditorView: View {
     @Environment(SyncController.self) private var sync
     @Environment(\.dismiss) private var dismiss
     var project: TrackerProject?
+    var onSave: ((TrackerProject) -> Void)? = nil
     @State private var originalProject: TrackerProject?
     @State private var newProjectID = UUID().uuidString
     @State private var name = ""
@@ -371,6 +392,7 @@ struct ProjectEditorView: View {
                 Section { Text("Task priority determines the project’s position. Its deadline is a reminder, not a second priority score.").font(.caption).foregroundStyle(.secondary) }
                 ProjectSyncStatusView()
             }
+            .trackerFormStyle()
             .navigationTitle(project == nil ? "New project" : "Edit project")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -379,7 +401,12 @@ struct ProjectEditorView: View {
                         var value = originalProject ?? TrackerProject(id: newProjectID, name: name, category: category)
                         value.name = name.trimmingCharacters(in: .whitespacesAndNewlines); value.category = category
                         value.deadline = hasDeadline ? Date.trackerDateFormatter.string(from: deadline) : nil
-                        Task { if await sync.saveProject(value, replacing: originalProject) { dismiss() } }
+                        Task {
+                            if await sync.saveProject(value, replacing: originalProject) {
+                                onSave?(value)
+                                dismiss()
+                            }
+                        }
                     }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sync.projectBusy || !sync.projectsLoaded)
                 }
             }
@@ -392,6 +419,232 @@ struct ProjectEditorView: View {
             }
             .task { await sync.refreshProjects() }
         }
+        .trackerSheetSize()
+    }
+}
+
+/// One guide per level, with the bend centered on the task or group header.
+private struct BranchLine: ViewModifier {
+    let depth: Int
+    let last: Bool
+    var tint: Color
+    var bend: CGFloat? = nil
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    func body(content: Content) -> some View {
+        let compact = sizeClass == .compact
+        let step: CGFloat = compact ? 15 : 26
+        let width: CGFloat = depth > (compact ? 3 : 7) ? 0 : step
+        content.padding(.leading, width)
+            .background(alignment: .leading) {
+                if width > 0 {
+                    Canvas { context, size in
+                        let x = width * 0.38, y = bend ?? size.height / 2
+                        var path = Path()
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: y - 6))
+                        path.addQuadCurve(to: CGPoint(x: x + 6, y: y), control: CGPoint(x: x, y: y))
+                        path.addLine(to: CGPoint(x: width, y: y))
+                        if !last {
+                            path.move(to: CGPoint(x: x, y: y - 6))
+                            path.addLine(to: CGPoint(x: x, y: size.height))
+                        }
+                        context.stroke(path, with: .color(tint.opacity(0.42)), lineWidth: 1.5)
+                    }.frame(width: width).accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+private struct ProjectBranch: View {
+    let node: ProjectOutline
+    let today: String
+    let closed: Bool
+    @Binding var collapsed: Set<String>
+    @Binding var focus: String?
+    var depth = 0
+    var tint = TrackerStyle.accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var future: ScheduleItem?
+    @Environment(SyncController.self) private var sync
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private func groupTitle(_ group: ProjectGroup) -> String {
+        guard depth > (sizeClass == .compact ? 3 : 7) else { return group.name }
+        return sync.projectCatalog.ancestors(of: group.id).map(\.name).joined(separator: " › ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(node.direct) { task in
+                Group {
+                    if task.date == today {
+                        TaskRowView(task: task, compact: true)
+                    } else {
+                        // Upcoming tasks can be edited but never started early.
+                        Button { future = task } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(task.task).font(.subheadline.weight(.semibold))
+                                Label("Upcoming · \(task.date) · \(TrackerTime.label(task.sessionEstimateMinutes ?? 0))",
+                                      systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                                .padding(.horizontal, 4).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .modifier(BranchLine(depth: depth, last: task.id == node.direct.last?.id && node.children.isEmpty, tint: tint))
+            }
+            ForEach(node.children, id: \.group?.id) { child in
+                if let group = child.group {
+                    let expanded = !collapsed.contains(group.id)
+                    let color = branchTint(group)
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 0) {
+                            Button {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                    if expanded { collapsed.insert(group.id) } else { collapsed.remove(group.id) }
+                                }
+                            } label: {
+                                HStack(spacing: 9) {
+                                    Image(systemName: "chevron.right").font(.caption.weight(.bold))
+                                        .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 12)
+                                    Image(systemName: expanded ? "folder.fill" : "folder")
+                                        .font(.title3)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(groupTitle(group)).font(.headline).foregroundStyle(TrackerStyle.ink)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        ProjectWorkloadLabel(tasks: child.tasks, today: today)
+                                            .font(.caption).foregroundStyle(TrackerStyle.ink.opacity(0.78))
+                                    }
+                                    Spacer(minLength: 0)
+                                }.foregroundStyle(color).padding(.leading, 10)
+                                    .frame(minHeight: 52).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                                .accessibilityHint(expanded ? "Collapse group" : "Expand group")
+                            GroupActions(group: group, closed: closed, focus: $focus)
+                        }
+                        .padding(.trailing, 6)
+                        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.vertical, 4)
+                        if expanded {
+                            if child.direct.isEmpty && child.children.isEmpty {
+                                Text("No open tasks").font(.caption).foregroundStyle(.secondary).padding(10)
+                                    .modifier(BranchLine(depth: depth + 1, last: true, tint: color))
+                            } else {
+                                ProjectBranch(node: child, today: today, closed: closed, collapsed: $collapsed,
+                                              focus: $focus, depth: depth + 1, tint: color)
+                            }
+                        }
+                    }
+                    .modifier(BranchLine(depth: depth, last: node.children.last?.group?.id == group.id,
+                                         tint: tint, bend: 30))
+                }
+            }
+        }
+        .sheet(item: $future) { EditTaskView(task: $0) }
+    }
+
+    private func branchTint(_ group: ProjectGroup) -> Color {
+        if depth > 0 { return tint }
+        let colors = [TrackerStyle.life, TrackerStyle.sleep, TrackerStyle.freeTime, TrackerStyle.accent]
+        return colors[(node.children.firstIndex { $0.group?.id == group.id } ?? 0) % colors.count]
+    }
+}
+
+private struct GroupActions: View {
+    let group: ProjectGroup
+    let closed: Bool
+    @Binding var focus: String?
+    @State private var add = false
+    @State private var nest = false
+    @State private var edit = false
+    @State private var move = false
+
+    var body: some View {
+        Menu {
+            Button("Open group", systemImage: "arrow.up.right.square") { focus = group.id }
+            if !closed {
+                Button("Add task", systemImage: "plus") { add = true }
+                Button("New subgroup", systemImage: "folder.badge.plus") { nest = true }
+                Button("Move existing tasks here", systemImage: "arrow.turn.down.right") { move = true }
+                Button("Edit or move group", systemImage: "pencil") { edit = true }
+            }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+#if os(macOS)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+#endif
+        .accessibilityLabel("Options for \(group.name)")
+        .sheet(isPresented: $add) { AddTaskView(initialProjectId: group.projectId, initialGroupId: group.id) }
+        .sheet(isPresented: $nest) { ProjectGroupEditorView(projectId: group.projectId, initialParentId: group.id) }
+        .sheet(isPresented: $edit) { ProjectGroupEditorView(projectId: group.projectId, group: group) }
+        .sheet(isPresented: $move) { ProjectTaskAssignmentView(projectId: group.projectId, groupId: group.id) }
+    }
+}
+
+private struct GroupPlacement: View {
+    @Environment(SyncController.self) private var sync
+    let projectId: String
+    var choosingParent = false
+    var moving: String? = nil
+    @Binding var selection: String
+
+    var body: some View {
+        let tree = ProjectOutline(catalog: sync.projectCatalog, projectId: projectId, excluding: moving)
+        if !tree.children.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(choosingParent ? "Inside" : "Group").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+                let name = sync.projectCatalog.projects.first { $0.id == projectId }?.name ?? "project"
+                PlacementRows(node: tree, projectName: name, choosingParent: choosingParent, selection: $selection)
+            }
+        }
+    }
+}
+
+private struct PlacementRows: View {
+    @Environment(SyncController.self) private var sync
+    let node: ProjectOutline
+    let projectName: String
+    let choosingParent: Bool
+    @Binding var selection: String
+    var depth = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let group = node.group {
+                let path = sync.projectCatalog.ancestors(of: group.id).map(\.name)
+                location(group.id, name: depth > 3 ? path.joined(separator: " › ") : group.name, icon: "folder.fill")
+                    .accessibilityLabel(path.joined(separator: ", "))
+            } else {
+                let title = choosingParent ? "Directly in \(projectName)" : "No group · directly in \(projectName)"
+                location("", name: title, icon: "square.grid.2x2.fill")
+            }
+            ForEach(node.children, id: \.group?.id) { child in
+                PlacementRows(node: child, projectName: projectName, choosingParent: choosingParent,
+                              selection: $selection, depth: depth + 1)
+                    .modifier(BranchLine(depth: depth, last: child.group?.id == node.children.last?.group?.id,
+                                         tint: TrackerStyle.accent, bend: 22))
+            }
+        }
+    }
+
+    private func location(_ id: String, name: String, icon: String) -> some View {
+        let selected = id == selection
+        return Button { selection = id } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                Text(name).foregroundStyle(TrackerStyle.ink).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if selected { Image(systemName: "checkmark").fontWeight(.bold) }
+            }
+            .font(.subheadline).foregroundStyle(TrackerStyle.accent)
+            .padding(.horizontal, 10).frame(minHeight: 44)
+            .background(selected ? TrackerStyle.soft : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -407,18 +660,11 @@ private struct ProjectGroupEditorView: View {
         NavigationStack {
             Form {
                 TextField("Group name", text: $name)
-                Picker("Inside", selection: $parent) {
-                    Text("Project root").tag("")
-                    ForEach(sync.projectCatalog.groups.filter { candidate in
-                        candidate.projectId == projectId && candidate.id != group?.id &&
-                            !sync.projectCatalog.ancestors(of: candidate.id).contains { $0.id == group?.id }
-                    }) { candidate in
-                        Text(sync.projectCatalog.ancestors(of: candidate.id).map(\.name).joined(separator: " › ")).tag(candidate.id)
-                    }
-                }
+                GroupPlacement(projectId: projectId, choosingParent: true, moving: group?.id, selection: $parent)
                 if group != nil { Text("Moving a group also moves all of its nested groups and tasks.").font(.caption).foregroundStyle(.secondary) }
                 ProjectSyncStatusView()
             }
+            .trackerFormStyle()
             .navigationTitle(group == nil ? "New group" : "Edit group")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -433,6 +679,7 @@ private struct ProjectGroupEditorView: View {
                 }
             }.onAppear { name = group?.name ?? ""; parent = group?.parentId ?? initialParentId ?? "" }
         }
+        .trackerSheetSize()
     }
 }
 
@@ -468,6 +715,13 @@ private struct ProjectTaskAssignmentView: View {
                 }
             }.searchable(text: $query, prompt: "Find tasks")
             .navigationTitle("Move tasks here")
+            .safeAreaInset(edge: .top) {
+                let name = sync.projectCatalog.projects.first { $0.id == projectId }?.name ?? "Project"
+                Label(([name] + sync.projectCatalog.ancestors(of: groupId).map(\.name)).joined(separator: " › "),
+                      systemImage: "folder.fill")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(TrackerStyle.accent)
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(TrackerStyle.soft)
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -478,6 +732,7 @@ private struct ProjectTaskAssignmentView: View {
                 }
             }
         }
+        .trackerSheetSize()
     }
 }
 
@@ -485,23 +740,40 @@ struct ProjectLocationPicker: View {
     @Environment(SyncController.self) private var sync
     @Binding var projectId: String
     @Binding var groupId: String
+    @State private var creatingProject = false
+    private static let newProjectSelection = "__new_project__"
+
+    private var selection: Binding<String> {
+        Binding(get: { projectId }, set: { value in
+            if value == Self.newProjectSelection {
+                creatingProject = true
+            } else {
+                projectId = value
+            }
+        })
+    }
+
     var body: some View {
         Section("Project") {
-            Picker("Project", selection: $projectId) {
+            Picker("Project", selection: selection) {
                 Text("None · Other tasks").tag("")
                 ForEach(sync.projectCatalog.projects.filter { !$0.closed }) { Text($0.name).tag($0.id) }
+                Divider()
+                Text("New project…").tag(Self.newProjectSelection)
             }
+            .disabled(sync.projectBusy)
             if !projectId.isEmpty {
-                Picker("Group", selection: $groupId) {
-                    Text("Project root").tag("")
-                    ForEach(sync.projectCatalog.groups.filter { $0.projectId == projectId }) { group in
-                        Text(sync.projectCatalog.ancestors(of: group.id).map(\.name).joined(separator: " › ")).tag(group.id)
-                    }
-                }
+                GroupPlacement(projectId: projectId, selection: $groupId)
             }
         }
         .onChange(of: projectId) { _, value in
             if !sync.projectCatalog.groups.contains(where: { $0.id == groupId && $0.projectId == value }) { groupId = "" }
+        }
+        .sheet(isPresented: $creatingProject) {
+            ProjectEditorView { project in
+                projectId = project.id
+                groupId = ""
+            }
         }
     }
 }

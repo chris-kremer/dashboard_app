@@ -1113,6 +1113,24 @@ struct LocalTestStoreTests {
         catalog = try await api.fetchProjects()
         check(catalog.activeTasks(projectId: project.id, on: today).count == 1, "Current and future copies count once")
         let currentSummary = ProjectWorkloadSummary(tasks: catalog.activeTasks(projectId: project.id, on: today), today: today)
+        let outline = ProjectOutline(catalog: catalog, projectId: project.id,
+                                     tasks: catalog.activeTasks(projectId: project.id, on: today))
+        check(outline.direct.isEmpty && outline.groups == [group, nested], "Parent appears before subgroup")
+        check(outline.tasks == [current] && outline.children.first?.children.first?.direct == [current],
+              "Nested task appears at its assigned level and counts once across rollover copies")
+        let excluded = ProjectOutline(catalog: catalog, projectId: project.id, excluding: group.id)
+        check(excluded.groups.isEmpty, "A group cannot be moved into itself or its descendants")
+        var sample = catalog
+        sample.groups.append(ProjectGroup(projectId: project.id, name: "Appendix"))
+        sample.groups.append(ProjectGroup(projectId: "unrelated", name: "Private"))
+        let top = ScheduleItem(id: "direct", rowNumber: 999, date: tomorrow, task: "Future", category: "Work",
+                               status: .open, taskId: "top")
+        sample.memberships.append(ProjectMembership(taskId: "top", projectId: project.id))
+        let mixed = ProjectOutline(catalog: sample, projectId: project.id, tasks: [current, top])
+        check(mixed.direct == [top] && mixed.groups.map(\.name) == ["Appendix", "Introduction", "Sources"],
+              "Top-level work stays separate, with empty groups sorted and other projects excluded")
+        let focused = ProjectOutline(catalog: sample, projectId: project.id, tasks: [current, top], inside: group.id)
+        check(focused.tasks == [current] && focused.groups == [nested], "Focus only includes the selected branch")
         check(currentSummary.total == "1 open · ~20m remaining" && currentSummary.upcomingDetail == nil, "Today’s rollover copy is not upcoming work")
         _ = try await api.completeTask(rowNumber: current.rowNumber, source: "test")
         catalog = try await api.fetchProjects()

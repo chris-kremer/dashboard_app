@@ -180,3 +180,35 @@ struct ProjectResolutionRequest: Codable {
     var taskId: String
     var action: String
 }
+
+/// The same tree drives browsing and placement. Each active task has exactly
+/// one row, while its estimate contributes to every containing group.
+struct ProjectOutline {
+    let group: ProjectGroup?
+    let direct: [ScheduleItem]
+    let children: [ProjectOutline]
+
+    var tasks: [ScheduleItem] { direct + children.flatMap(\.tasks) }
+    var groups: [ProjectGroup] { children.flatMap { child in [child.group].compactMap { $0 } + child.groups } }
+
+    init(catalog: ProjectCatalog, projectId: String?, tasks: [ScheduleItem] = [],
+         inside groupId: String? = nil, excluding movedGroupId: String? = nil) {
+        let groups = catalog.groups.filter { $0.projectId == projectId && $0.id != movedGroupId }
+        let children = Dictionary(grouping: groups, by: \.parentId)
+        let assignments = Dictionary(grouping: tasks) { catalog.membership(for: $0)?.groupId }
+        func branch(_ group: ProjectGroup?, visited: Set<String>) -> ProjectOutline {
+            let nested = (children[group?.id] ?? []).filter { !visited.contains($0.id) }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                .map { branch($0, visited: visited.union([$0.id])) }
+            return ProjectOutline(group: group, direct: assignments[group?.id] ?? [], children: nested)
+        }
+        let focus = groups.first { $0.id == groupId }
+        self = branch(focus, visited: Set([focus?.id].compactMap { $0 }))
+    }
+
+    private init(group: ProjectGroup?, direct: [ScheduleItem], children: [ProjectOutline]) {
+        self.group = group
+        self.direct = direct
+        self.children = children
+    }
+}

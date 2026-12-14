@@ -25,6 +25,97 @@ extension PlanKind {
     }
 }
 
+struct DailyPlanningPrompt: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(AppNavigation.self) private var navigation
+    @Environment(SyncController.self) private var sync
+    @State private var visibleDay: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let visibleDay, sync.plans.plan(for: visibleDay).saved.isEmpty {
+                PlanningInvitation(open: {
+                    self.visibleDay = nil
+                    navigation.planDate = .now
+                    navigation.selectedSection = .planner
+                }, dismiss: { self.visibleDay = nil })
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .trackerContentWidth(1100)
+            }
+        }
+        .background(TrackerStyle.background)
+        .task(id: phase) {
+            if phase == .background { visibleDay = nil }
+            guard phase == .active else { return }
+            // Let the Mac restore its sidebar selection before deciding what to show.
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            let now = Date()
+            let day = Date.trackerDateFormatter.string(from: now)
+            if visibleDay == day { return }
+            let planningToday = navigation.selectedSection == .planner
+                && Calendar.current.isDate(navigation.planDate, inSameDayAs: now)
+            visibleDay = sync.plans.shouldInviteOnOpening(now, alreadyPlanning: planningToday) ? day : nil
+        }
+        .onChange(of: navigation.selectedSection) { _, _ in visibleDay = nil }
+        .onChange(of: ObjectIdentifier(sync.plans)) { _, _ in visibleDay = nil }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in visibleDay = nil }
+    }
+}
+
+struct PlanningInvitation: View {
+    let open: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 20, weight: .medium))
+                        .frame(width: 40, height: 40)
+                        .background(TrackerStyle.surface, in: RoundedRectangle(cornerRadius: 13))
+                        .accessibilityHidden(true)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) { question; link }.fixedSize()
+                        VStack(alignment: .leading, spacing: 4) { question; link }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Want to plan your day? Open today’s planner")
+            .accessibilityAddTraits(.isLink)
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(TrackerStyle.ink.opacity(0.7))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Dismiss for today")
+            .help("Dismiss for today")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(TrackerStyle.accent)
+        .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 8)
+        .background(TrackerStyle.soft, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var question: some View {
+        Text("Want to plan your day?").font(.headline).foregroundStyle(TrackerStyle.ink)
+    }
+
+    private var link: some View {
+        HStack(spacing: 5) {
+            Text("Open Planner").underline()
+            Image(systemName: "arrow.right").font(.caption.bold())
+        }.font(.subheadline.weight(.semibold))
+    }
+}
+
 struct PlannerView: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(SyncController.self) private var sync

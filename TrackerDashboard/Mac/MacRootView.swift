@@ -84,17 +84,20 @@ struct MacRootView: View {
                 }
             }
         } detail: {
-            Group {
-                switch navigation.selectedSection {
-                case .today: TodayView()
-                case .tasks: TasksView()
-                case .planner: PlannerView()
-                case .timeline: TimelineView()
-                case .insights: InsightsView()
-                case .settings: SettingsView()
+            VStack(spacing: 0) {
+                DailyPlanningPrompt()
+                Group {
+                    switch navigation.selectedSection {
+                    case .today: TodayView()
+                    case .tasks: TasksView()
+                    case .planner: PlannerView()
+                    case .timeline: TimelineView()
+                    case .insights: InsightsView()
+                    case .settings: SettingsView()
+                    }
                 }
+                .id(navigation.selectedSection)
             }
-            .id(navigation.selectedSection)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Menu {

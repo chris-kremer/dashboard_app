@@ -211,6 +211,19 @@ final class DayPlanBook {
         scope = settings.usesLocalTestData ? "demo" : SHA256.hash(data: Data(settings.apiBaseURL.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Called only by an active window. Record the opening before navigation so
+    /// reopening the app or creating another window won't repeat the invitation.
+    @MainActor
+    func shouldInviteOnOpening(_ now: Date, alreadyPlanning: Bool, defaults: UserDefaults = .standard) -> Bool {
+        let today = Date.trackerDateFormatter.string(from: now)
+        let key = "planner.lastOpening." + scope
+        guard defaults.string(forKey: key) != today else { return false }
+        defaults.set(today, forKey: key)
+        guard !alreadyPlanning else { return false }
+        let current = plan(for: today)
+        return !current.loadFailed && current.saved.isEmpty && current.blocks.isEmpty
+    }
+
     func plan(for date: String) -> DayPlan {
         if let plan = plans[date] { return plan }
         guard let day = Date.trackerDateFormatter.date(from: date),

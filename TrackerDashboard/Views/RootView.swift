@@ -15,6 +15,7 @@ struct RootView: View {
                     .padding(.vertical, 6)
                     .background(.thinMaterial)
             }
+            DailyPlanningPrompt()
             // Keep the five primary screens in TabView to avoid UIKit's More tab.
             if navigation.selectedSection == .settings {
                 SettingsView()

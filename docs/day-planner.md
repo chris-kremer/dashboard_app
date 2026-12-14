@@ -1,5 +1,7 @@
 # Day planner
 
+The first time you open Tracker each local day, **Want to plan your day?** links straight to today’s grid. Close the card or switch tabs to dismiss it for the day. It stays out of the way if you already have a plan or open directly in today’s Planner. Each device remembers its own first opening.
+
 Choose **Planner** in the Mac sidebar (⌘6) or iPhone dock. Use the date picker to plan another day. Each day has its own draft.
 
 - The tray shows open tasks for the selected date. Future dates also offer today’s unfinished work. Drag a to-do onto the grid. On iPhone, hold a card in the horizontal tray and drag it up. A preview shows the start time in five-minute steps. You can also tap the card to enter an exact start and duration.

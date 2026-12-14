@@ -179,6 +179,36 @@ struct LocalTestStoreTests {
         precondition(value, message)
     }
 
+    @MainActor
+    static func testPlanningInvitation(directory: URL) throws {
+        let suite = "planning-invitation-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let cache = SharedCache(directory: directory)
+        let first = DayPlanBook(cache: cache, settings: settings)
+        let midnight = Date.trackerDateFormatter.date(from: "2026-10-29")!
+        let evening = midnight.addingTimeInterval(-60)
+        check(first.shouldInviteOnOpening(evening, alreadyPlanning: false, defaults: defaults),
+              "An unplanned first opening gets the invitation")
+        let reopened = DayPlanBook(cache: cache, settings: settings)
+        check(!reopened.shouldInviteOnOpening(evening, alreadyPlanning: false, defaults: defaults),
+              "Relaunching on the same day skips the invitation")
+        check(reopened.shouldInviteOnOpening(midnight, alreadyPlanning: false, defaults: defaults),
+              "The invitation resets at the local day boundary")
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: midnight)!
+        let plan = first.plan(for: Date.trackerDateFormatter.string(from: tomorrow))
+        plan.put(.preset(.breakfast).moved(to: 480))
+        try plan.save()
+        check(!reopened.shouldInviteOnOpening(tomorrow, alreadyPlanning: false, defaults: defaults),
+              "Planning in advance suppresses the invitation the following morning")
+        let later = Calendar.current.date(byAdding: .day, value: 2, to: midnight)!
+        check(!reopened.shouldInviteOnOpening(later, alreadyPlanning: true, defaults: defaults)
+              && !reopened.shouldInviteOnOpening(later, alreadyPlanning: false, defaults: defaults),
+              "Opening directly in today's planner skips the invitation all day")
+        print("Daily planning invitation and relaunch checks passed")
+    }
+
     static func testDayPlan(directory: URL) throws {
         let day = "2026-10-29"
         let midnight = Date.trackerDateFormatter.date(from: day)!
@@ -474,6 +504,7 @@ struct LocalTestStoreTests {
         try testReadingAllowance()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
         try testDayPlan(directory: directory)
+        try testPlanningInvitation(directory: directory)
         let store = LocalTestStore(directory: directory)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RejectNetwork.self]

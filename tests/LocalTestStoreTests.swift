@@ -807,6 +807,42 @@ struct LocalTestStoreTests {
               && cache.loadSnapshot()?.openTasks.first == next, "Ending a session picks up the server continuation")
     }
 
+    static func testGapActivities(api: TrackerAPIClient) async throws {
+        let day = "2001-02-03"
+        func entry(_ activity: GapActivity, _ start: String, _ stop: String, name: String = "") -> CreateTaskRequest? {
+            activity.request(date: day, start: start, stop: stop, name: name, category: " Work ",
+                             comment: "  Walk  ", priority: 8, estimateMinutes: 45)
+        }
+        check(entry(.task, "11:00", "11:30") == nil && entry(.freeTime, "11:30", "11:30") == nil
+              && entry(.privateTime, "11:30", "11:00") == nil, "Require a task name only for work and a positive interval for all")
+        let work = entry(.task, "10:00", "10:15", name: "  Write  ")!
+        check(work.task == "Write" && work.category == "Work" && work.priority == 8
+              && work.estimateMinutes == 45 && work.source == "ios-gap-fill", "Keep custom gap activity fields")
+        let personal = try await api.createTask(entry(.privateTime, "10:15", "10:40")!)
+        let free = try await api.createTask(entry(.freeTime, "10:40", "11:00", name: "Previous draft")!)
+        check(personal.task == "Private time" && personal.category == "Life" && free.task == "Free time"
+              && free.category == "Free time", "Presets ignore stale task and category inputs")
+        let snapshot = try await api.fetchSnapshot(date: day)
+        check(snapshot.schedule.count == 2 && snapshot.schedule.allSatisfy {
+            $0.isTimeOnlyLog && !$0.isOpenDisplayTask && $0.priority == nil && $0.estimateMinutes == nil && $0.comment == "Walk"
+        }, "Time entries persist as logs without task priority, estimates or open to-dos")
+        let now = Date()
+        let widgets = WidgetDashboardData(snapshot: snapshot, now: now)
+        check(widgets.coverage.loggedRanges == [615..<660] && widgets.coverage.loggedMinutes == 45
+              && widgets.coverage.gaps.map(\.start) == [0,660] && widgets.coverage.gaps.first?.end == 615,
+              "Backfilling parts of a gap covers only the selected minutes")
+        check(snapshot.productiveMinutes(now: now) == 0 && snapshot.productiveBreakdown(now: now).categories.isEmpty
+              && widgets.productiveMinutes == 0 && widgets.categories.isEmpty && widgets.totalCount == 0
+              && WidgetTaskCompletion(snapshot: snapshot, now: now).finished == 0
+              && DayScore.Progress(coverage: widgets.coverage).weights.isEmpty, "Time-only entries never count as work")
+        let blocks = TimelineChartEntry.entries(snapshot: snapshot, healthSleep: nil, media: .empty, now: now)
+            .filter { $0.task != nil }
+        check(blocks.count == 2 && blocks[0].lane.title == "Life" && !blocks[0].kind.isPoint
+              && blocks[0].durationMinutes == 25 && blocks[1].lane == .freeTime && blocks[1].durationMinutes == 20,
+              "Timeline shows both durations in the correct lanes")
+        print("Private time and free time gap logging, coverage, timeline and widget checks passed")
+    }
+
     static func main() async throws {
         try testReadingAllowance()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
@@ -831,6 +867,8 @@ struct LocalTestStoreTests {
         check(!lockedOwner.usesLocalTestData, "Temporary Keychain unavailability cannot change mode")
         let api = TrackerAPIClient(session: session, settings: settings, testStore: store)
         let date = Date.trackerDateFormatter.string(from: Date())
+        try await testGapActivities(api: TrackerAPIClient(session: session, settings: settings,
+            testStore: LocalTestStore(directory: directory.appendingPathComponent("gap-activities"))))
         let initial = try await api.fetchSnapshot(date: date)
         check(initial.openTasks.count == 3, "New dataset seeds three fictional tasks")
         let projectAPI = TrackerAPIClient(session: session, settings: settings,

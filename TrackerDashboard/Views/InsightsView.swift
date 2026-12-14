@@ -1212,6 +1212,8 @@ private struct LogCoverageGapView: View {
     @Environment(SyncController.self) private var sync
     let gap: CoverageGap
 
+    @State private var activity = GapActivity.task
+    @State private var showSaveError = false
     @State private var taskName = ""
     @State private var category = ""
     @State private var comment = ""
@@ -1233,7 +1235,7 @@ private struct LogCoverageGapView: View {
     }
 
     private var canSave: Bool {
-        !taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (activity != .task || !taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && loggedDurationMinutes > 0
             && !isSaving
     }
@@ -1242,9 +1244,23 @@ private struct LogCoverageGapView: View {
         NavigationStack {
             Form {
                 Section("What did you do?") {
-                    TextField("Task / activity", text: $taskName)
-                    TextField("Category", text: $category)
-                    TextField("Comment", text: $comment, axis: .vertical)
+                    Picker("Activity type", selection: $activity) {
+                        ForEach(GapActivity.allCases, id: \.self) { kind in
+                            Text(kind.rawValue).tag(kind)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    if activity == .task {
+                        TextField("Task / activity", text: $taskName)
+                        TextField("Category", text: $category)
+                    } else {
+                        Label(activity == .privateTime ? "Logs under Life" : "Logs under Free time",
+                              systemImage: activity == .privateTime ? "person.fill" : "cup.and.saucer.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    TextField("Comment (optional)", text: $comment, axis: .vertical)
                 }
 
                 Section("When") {
@@ -1259,9 +1275,11 @@ private struct LogCoverageGapView: View {
                     }
                 }
 
-                Section("Planning details") {
-                    Stepper("Priority \(priority)", value: $priority, in: 1...10)
-                    Stepper("Estimate \(estimateMinutes)m", value: $estimateMinutes, in: 5...1440, step: 5)
+                if activity == .task {
+                    Section("Planning details") {
+                        Stepper("Priority \(priority)", value: $priority, in: 1...10)
+                        Stepper("Estimate \(estimateMinutes)m", value: $estimateMinutes, in: 5...1440, step: 5)
+                    }
                 }
 
                 Section {
@@ -1272,7 +1290,13 @@ private struct LogCoverageGapView: View {
                     Text("Gap context")
                 }
             }
+            .disabled(isSaving)
             .navigationTitle("Log Activity")
+            .alert("Couldn’t confirm the save", isPresented: $showSaveError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Check sync status before trying again to avoid logging this time twice.")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -1295,26 +1319,18 @@ private struct LogCoverageGapView: View {
     }
 
     private func save() {
-        let request = CreateTaskRequest(
+        guard canSave, let request = activity.request(
             date: gap.date,
-            task: taskName.trimmingCharacters(in: .whitespacesAndNewlines),
-            category: category.trimmingCharacters(in: .whitespacesAndNewlines),
-            comment: comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? nil
-                : comment.trimmingCharacters(in: .whitespacesAndNewlines),
-            priority: priority,
-            estimateMinutes: estimateMinutes,
             start: Date.trackerTimeFormatter.string(from: startTime),
             stop: Date.trackerTimeFormatter.string(from: endTime),
-            status: .logged,
-            source: "ios-gap-fill",
-            importedAt: ISO8601DateFormatter().string(from: Date())
-        )
+            name: taskName, category: category, comment: comment,
+            priority: priority, estimateMinutes: estimateMinutes
+        ) else { return }
         isSaving = true
         Task {
-            await sync.createTask(request)
+            let saved = await sync.createTask(request)
             isSaving = false
-            dismiss()
+            if saved { dismiss() } else { showSaveError = true }
         }
     }
 

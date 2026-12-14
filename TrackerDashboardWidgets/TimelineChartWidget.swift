@@ -239,7 +239,7 @@ struct TimelineChartWidgetContent: View {
         switch kind {
         case .sleep: TrackerStyle.sleep
         case .freeTime, .mediaFreeTime: TrackerStyle.freeTime
-        case .caffeine, .food: TrackerStyle.life
+        case .caffeine, .food, .privateTime: TrackerStyle.life
         case .gap: Color.secondary.opacity(0.3)
         case .schedule: accent
         }

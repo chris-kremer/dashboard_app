@@ -52,7 +52,7 @@ struct WidgetDashboardData {
     var totalCount: Int { tasks.filter { $0.status != .cancelled }.count }
     var completionFraction: Double { totalCount == 0 ? 0 : Double(finishedCount) / Double(totalCount) }
     var productiveMinutes: Int {
-        TrackerTime.unionMinutes(dailyRows.filter { !$0.isFreeTimeCategory }.flatMap { $0.trackedIntervals(on: snapshot.date, now: now) })
+        TrackerTime.unionMinutes(dailyRows.filter { $0.countsAsProductive }.flatMap { $0.trackedIntervals(on: snapshot.date, now: now) })
     }
     var coverage: CoverageGapAnalyzer {
         CoverageGapAnalyzer(date: snapshot.date, schedule: dailyRows,
@@ -102,7 +102,7 @@ struct WidgetDashboardData {
     /// Assign each tracked minute once. Concurrent tasks never inflate this chart.
     var categories: [Category] {
         var minutes = Array<String?>(repeating: nil, count: 1440)
-        for task in dailyRows.sorted(by: { $0.rowNumber < $1.rowNumber }) where !task.isFreeTimeCategory {
+        for task in dailyRows.sorted(by: { $0.rowNumber < $1.rowNumber }) where task.countsAsProductive {
             let name = task.category.trimmingCharacters(in: .whitespacesAndNewlines)
             for interval in task.trackedIntervals(on: snapshot.date, now: now) {
                 for minute in interval where (0..<1440).contains(minute) { minutes[minute] = name.isEmpty ? "Other" : name }

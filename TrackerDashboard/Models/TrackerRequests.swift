@@ -50,6 +50,32 @@ struct CreateTaskRequest: Codable, Equatable {
     var taskId: String? = nil
 }
 
+enum GapActivity: String, CaseIterable {
+    case task = "Task"
+    case privateTime = "Private time"
+    case freeTime = "Free time"
+
+    static let timeOnlySource = "gap-time"
+
+    func request(date: String, start: String, stop: String, name: String, category: String,
+                 comment: String, priority: Int, estimateMinutes: Int) -> CreateTaskRequest? {
+        let title = self == .task ? name.trimmingCharacters(in: .whitespacesAndNewlines) : rawValue
+        guard !title.isEmpty, let from = TrackerTime.minute(start), let to = TrackerTime.minute(stop),
+              from < to else { return nil }
+        let savedCategory: String = switch self {
+        case .task: category.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .privateTime: "Life"
+        case .freeTime: "Free time"
+        }
+        let note = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        return CreateTaskRequest(date: date, task: title, category: savedCategory,
+            comment: note.isEmpty ? nil : note, priority: self == .task ? priority : nil,
+            estimateMinutes: self == .task ? estimateMinutes : nil, start: start, stop: stop,
+            status: .logged, source: self == .task ? "ios-gap-fill" : Self.timeOnlySource,
+            importedAt: ISO8601DateFormatter().string(from: Date()))
+    }
+}
+
 struct TaskPatchRequest: Codable, Equatable {
     var priority: Int?
     var estimateMinutes: Int?

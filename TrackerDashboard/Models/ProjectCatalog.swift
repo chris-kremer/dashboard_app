@@ -66,7 +66,7 @@ struct ProjectCatalog: Codable, Equatable {
 
     /// Row IDs identify intervals. Stable IDs identify logical tasks. Never merge titles.
     func representatives(on today: String) -> [ScheduleItem] {
-        Dictionary(grouping: schedule, by: { $0.taskId ?? $0.id }).values.compactMap { rows in
+        Dictionary(grouping: schedule.filter { !$0.isTimeOnlyLog }, by: { $0.taskId ?? $0.id }).values.compactMap { rows in
             let current = rows.filter { $0.date == today }
             if !current.isEmpty { return current.max { $0.rowNumber < $1.rowNumber } }
             let future = rows.filter { $0.date > today }.sorted {

@@ -10,7 +10,7 @@ enum TimelineLane: Int, CaseIterable, Identifiable {
         case .caffeine: "Life"
         case .tasks: "Tasks"
         case .sleep: "Sleep"
-        case .freeTime: "Media"
+        case .freeTime: "Free time"
         case .gaps: "Gaps"
         }
     }
@@ -62,7 +62,7 @@ struct TimelineChartEntry: Identifiable {
         case .schedule: .tasks
         case .sleep: .sleep
         case .freeTime, .mediaFreeTime: .freeTime
-        case .caffeine, .food: .caffeine
+        case .caffeine, .food, .privateTime: .caffeine
         case .gap: .gaps
         }
     }
@@ -77,7 +77,11 @@ struct TimelineChartEntry: Identifiable {
     }
 
     static func scheduleEntries(_ item: ScheduleItem, on date: String, now: Date) -> [TimelineChartEntry] {
-        item.trackedIntervals(on: date, now: now).enumerated().map { index, interval in
+        let kind: Kind
+        if item.isFreeTimeCategory { kind = .freeTime }
+        else if item.isTimeOnlyLog { kind = .privateTime }
+        else { kind = .schedule(priority: item.priority ?? 0) }
+        return item.trackedIntervals(on: date, now: now).enumerated().map { index, interval in
             TimelineChartEntry(
                 id: "\(item.id):\(index)",
                 title: item.task,
@@ -85,7 +89,7 @@ struct TimelineChartEntry: Identifiable {
                 startMinute: interval.lowerBound,
                 endMinute: interval.upperBound,
                 priorityLevel: item.priority ?? 0,
-                kind: item.isFreeTimeCategory ? .freeTime : .schedule(priority: item.priority ?? 0),
+                kind: kind,
                 task: item
             )
         }
@@ -205,6 +209,7 @@ struct TimelineChartEntry: Identifiable {
         case sleep
         case freeTime
         case mediaFreeTime
+        case privateTime
         case caffeine
         case food
         case gap
@@ -227,6 +232,8 @@ struct TimelineChartEntry: Identifiable {
                 return .red
             case .mediaFreeTime:
                 return .red
+            case .privateTime:
+                return .cyan
             case .caffeine, .food:
                 return .gray
             case .gap:

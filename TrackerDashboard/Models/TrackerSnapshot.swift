@@ -61,7 +61,7 @@ extension TrackerSnapshot {
     /// convention that the later row owns an overlap.
     func productiveBreakdown(now: Date) -> (hours: [Int], categories: [(name: String, minutes: Int)]) {
         var owners = Array<String?>(repeating: nil, count: 1440)
-        for task in coverageSchedule.sorted(by: { $0.rowNumber < $1.rowNumber }) where !task.isFreeTimeCategory {
+        for task in coverageSchedule.sorted(by: { $0.rowNumber < $1.rowNumber }) where task.countsAsProductive {
             let category = task.category.trimmingCharacters(in: .whitespacesAndNewlines)
             for interval in task.trackedIntervals(on: date, now: now) {
                 for minute in interval { owners[minute] = category.isEmpty ? "Other" : category }
@@ -85,7 +85,7 @@ extension TrackerSnapshot {
 
     func productiveIntervals(now: Date = Date()) -> [Range<Int>] {
         coverageSchedule.flatMap { item -> [Range<Int>] in
-            guard !item.isFreeTimeCategory else { return [] }
+            guard item.countsAsProductive else { return [] }
             return item.trackedIntervals(on: date, now: now)
         }
     }
@@ -188,6 +188,10 @@ extension ScheduleItem {
               let startedAt = dateTime(from: self.start), startedAt <= now else { return [] }
         return clipped(start, limit)
     }
+
+    // Gap presets use the schedule for sync, but never represent completed work.
+    var isTimeOnlyLog: Bool { status == .logged && source == GapActivity.timeOnlySource }
+    var countsAsProductive: Bool { !isTimeOnlyLog && !isFreeTimeCategory }
 
     var isFreeTimeCategory: Bool {
         let value = category.lowercased().replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").trimmingCharacters(in: .whitespaces)

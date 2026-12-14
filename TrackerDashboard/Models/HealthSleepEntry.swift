@@ -7,6 +7,10 @@ struct HealthSleepEntry: Codable, Equatable {
     var syncedAt: Date
     var phases: [HealthSleepPhaseInterval]?
 
+    // Transcribed by the user. HealthKit does not include Apple's score in sleep analysis.
+    var appleSleepScore: Int?
+
+    // Compare HealthKit samples only. Score edits have their own explicit save.
     func hasSameSleepData(as other: HealthSleepEntry?) -> Bool {
         guard let other else { return false }
         return date == other.date && source == other.source

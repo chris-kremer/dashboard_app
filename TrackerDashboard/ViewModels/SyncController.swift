@@ -29,6 +29,9 @@ final class SyncController {
     private(set) var sleepConflict: SleepEntry?
     private var sleepRevision = 0
     private var connectionGeneration = 0
+    private(set) var localSleepScores: [String: Int]
+    private(set) var savingScore = false
+    private var scoreRevision = 0
     var healthSleepSyncError: String?
     private(set) var refreshingHealthSleep = false
     private var checkedSleepHistory: String?
@@ -53,6 +56,7 @@ final class SyncController {
         let cachedSleep = cache.loadHealthSleep()
         self.healthSleep = cachedSleep?.date == initialSnapshot.date ? cachedSleep : initialSnapshot.healthSleep
         self.syncState = cache.loadSyncState()
+        self.localSleepScores = cache.loadSleepScores()
     }
 
     func refresh(date: String = Date.trackerDateFormatter.string(from: Date())) async {
@@ -60,12 +64,13 @@ final class SyncController {
         lastRefreshAttempt = Date()
         let generation = refreshGeneration
         let revision = sleepRevision
+        let scoreVersion = scoreRevision
         isRefreshing = true
         defer { if generation == refreshGeneration { isRefreshing = false } }
         do {
             let snapshot = try await apiClient.fetchSnapshot(date: date)
             guard generation == refreshGeneration, !Task.isCancelled else { return }
-            self.snapshot = mergeSleep(into: snapshot, revision: revision)
+            self.snapshot = mergeSleep(into: snapshot, revision: revision, scoreVersion: scoreVersion)
             sessionStarts = sessionStarts.filter { id, began in
                 snapshot.openTasks.contains { $0.id == id && $0.stop == nil &&
                     $0.start == Date.trackerTimeFormatter.string(from: began) }
@@ -78,7 +83,7 @@ final class SyncController {
             if importedWorkouts {
                 let updatedSnapshot = try await apiClient.fetchSnapshot(date: date)
                 guard generation == refreshGeneration, !Task.isCancelled else { return }
-                self.snapshot = mergeSleep(into: updatedSnapshot, revision: revision)
+                self.snapshot = mergeSleep(into: updatedSnapshot, revision: revision, scoreVersion: scoreVersion)
                 try cache.saveSnapshot(self.snapshot)
             }
             syncState.lastSuccessfulSync = Date()
@@ -146,6 +151,8 @@ final class SyncController {
         checkingSleep = false
         sleepSaveError = nil
         sleepConflict = nil
+        localSleepScores = cache.loadSleepScores()
+        savingScore = false
         insights.reset()
         sessionStarts.removeAll()
         snapshot = cache.loadSnapshot() ?? .empty
@@ -265,7 +272,9 @@ final class SyncController {
             guard !sleep.hasSameSleepData(as: existing) else { continue }
             try Task.checkCancellation()
             guard settings.syncHealthSleepEnabled, !settings.usesLocalTestData, settings.apiBaseURL == backend else { return }
-            _ = try await healthTransfer { try await apiClient.syncHealthSleep(sleep) }
+            var upload = sleep
+            upload.appleSleepScore = existing?.appleSleepScore
+            _ = try await healthTransfer { try await apiClient.syncHealthSleep(upload) }
         }
         guard connection == connectionGeneration else { return }
         checkedSleepHistory = Date.trackerDateFormatter.string(from: day)
@@ -291,13 +300,76 @@ final class SyncController {
             healthSleepSyncError = nil
             return
         }
-        let saved = try await healthTransfer { try await apiClient.syncHealthSleep(sleep) }
+        // Preserve a score added on another device when new Health samples arrive.
+        let existing = try await healthTransfer { try await apiClient.fetchHealthSleep(date: sleep.date) }
+        var upload = sleep
+        upload.appleSleepScore = existing?.appleSleepScore
+        let saved: HealthSleepEntry
+        if let existing, sleep.hasSameSleepData(as: existing) {
+            saved = existing
+        } else {
+            saved = try await healthTransfer { try await apiClient.syncHealthSleep(upload) }
+        }
         if snapshot.date == saved.date {
             snapshot.healthSleep = saved
             snapshot.healthSleepError = nil
             try cache.saveSnapshot(snapshot)
         }
         healthSleepSyncError = nil
+    }
+
+    func dayScore(_ coverage: CoverageGapAnalyzer, shared: HealthSleepEntry?) -> DayScore {
+        let remote = shared?.date == coverage.date ? shared?.appleSleepScore : nil
+        return DayScore(coverage: coverage, sleepScore: localSleepScores[coverage.date] ?? remote)
+    }
+
+    func canEditScore(on date: String) -> Bool {
+        snapshot.date == date || insights.days[date] != nil
+    }
+
+    func sharedSleepScore(on date: String) -> Int? {
+        let record = snapshot.date == date ? snapshot.healthSleep : insights.days[date]?.snapshot.healthSleep
+        guard record?.date == date, let value = record?.appleSleepScore, (0...100).contains(value) else { return nil }
+        return value
+    }
+
+    func canShareScore(on date: String) -> Bool {
+        let record = snapshot.date == date ? snapshot.healthSleep : insights.days[date]?.snapshot.healthSleep
+        guard !settings.usesLocalTestData, record?.date == date else { return false }
+#if os(iOS)
+        return settings.syncHealthSleepEnabled
+#else
+        return true
+#endif
+    }
+
+    /// Sharing is explicit. Never manufacture intervals or post a new manual sleep log.
+    func saveSleepScore(_ value: Int?, date: String, share: Bool) async throws {
+        guard !savingScore, canEditScore(on: date), value.map({ (0...100).contains($0) }) ?? true
+        else { throw APIError.invalidResponse }
+        let connection = connectionGeneration
+        savingScore = true
+        defer { if connection == connectionGeneration { savingScore = false } }
+        if share {
+            guard canShareScore(on: date), var current = try await apiClient.fetchHealthSleep(date: date),
+                  connection == connectionGeneration, canShareScore(on: date) else { throw APIError.invalidResponse }
+            // Keep the sample timestamp. A newer Health update wins on the server.
+            current.appleSleepScore = value
+            let saved = try await apiClient.syncHealthSleep(current)
+            guard connection == connectionGeneration, saved.date == date,
+                  saved.appleSleepScore == value else { throw APIError.invalidResponse }
+            if snapshot.date == date {
+                scoreRevision += 1
+                snapshot.healthSleep = saved
+                try cache.saveSnapshot(snapshot)
+            } else {
+                insights.updateSharedSleep(saved)
+            }
+        }
+        var scores = localSleepScores
+        scores[date] = share ? nil : value
+        try cache.saveSleepScores(scores)
+        localSleepScores = scores
     }
 
     func importHealthWorkouts(date: String = Date.trackerDateFormatter.string(from: Date())) async -> Bool {
@@ -551,8 +623,11 @@ final class SyncController {
 
     // A snapshot requested before a manual save may complete after the POST.
     // Keep that save without losing unrelated changes from the refresh.
-    private func mergeSleep(into fresh: TrackerSnapshot, revision: Int) -> TrackerSnapshot {
+    private func mergeSleep(into fresh: TrackerSnapshot, revision: Int, scoreVersion: Int) -> TrackerSnapshot {
         var result = fresh
+        if scoreRevision != scoreVersion, fresh.date == snapshot.date {
+            result.healthSleep = snapshot.healthSleep
+        }
         if revision != sleepRevision, fresh.date == snapshot.date {
             result.sleep = snapshot.sleep
         }
@@ -940,11 +1015,13 @@ extension Notification.Name {
 @Observable
 final class InsightsHistory {
     struct Day {
+        let snapshot: TrackerSnapshot
         let productive: Int
         let finished: Int
         let sleep: Int?
 
         init(_ snapshot: TrackerSnapshot, health: HealthSleepEntry? = nil, now: Date) {
+            self.snapshot = snapshot
             productive = snapshot.productiveMinutes(now: now)
             finished = snapshot.finishedTaskCount
             let record = health ?? snapshot.healthSleep
@@ -965,6 +1042,12 @@ final class InsightsHistory {
         return (0..<7).reversed().compactMap {
             Calendar.current.date(byAdding: .day, value: -$0, to: day).map(Date.trackerDateFormatter.string(from:))
         }
+    }
+
+    func updateSharedSleep(_ saved: HealthSleepEntry) {
+        guard var snapshot = days[saved.date]?.snapshot else { return }
+        snapshot.healthSleep = saved
+        days[saved.date] = Day(snapshot, now: Date())
     }
 
     func reset() {

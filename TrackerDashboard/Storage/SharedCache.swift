@@ -12,6 +12,14 @@ final class SharedCache {
         self.directory = directory
     }
 
+    func loadSleepScores() -> [String: Int] {
+        load([String: Int].self, from: "sleep-scores.json") ?? [:]
+    }
+
+    func saveSleepScores(_ scores: [String: Int]) throws {
+        try save(scores, to: "sleep-scores.json")
+    }
+
     func loadSnapshot() -> TrackerSnapshot? {
         load(TrackerSnapshot.self, from: "snapshot.json")
     }

@@ -1,0 +1,43 @@
+# Day Score
+
+Open **Today → Day Score → Breakdown**. In **Insights → Score**, select a bar
+to review one of the last seven dates. Tracker calculates the points from the
+same cached snapshots used for the other charts. A failed date fetch leaves
+that day blank until data is available.
+
+| Factor | Maximum | How points are earned |
+| --- | ---: | --- |
+| Logged time | 35 | Multiply 35 by the fraction logged since midnight. Past dates use the whole day. Overlapping intervals count once. |
+| Priority tasks | 30 | Each distinct finished task with priority 8–10 or adjusted priority 10+ earns 10 points. The first three count. |
+| Sleep | 20 | Divide the Apple Sleep Score by five. A missing score uses 80 and contributes 16 points. Zero is valid. |
+| Workout | 15 | One finished or logged workout earns the full bonus. Extra sessions and multiple HealthKit segments add no extra bonus. |
+
+Each part rounds to whole points before adding. A day with 80% coverage, two
+qualifying completions, a sleep score of 90 and a workout earns 81 points.
+
+The workout bonus recognizes HealthKit workouts and activities in Sports,
+Sport, Workout, Workouts, Exercise, Fitness, Gym or Training. A finished
+high-priority workout task can earn both bonuses. Open and cancelled items
+earn neither bonus. Task identity uses the stable task ID when present and
+otherwise the row ID. Free-time tasks are excluded from priority points.
+
+## Apple Sleep Score
+
+The HealthKit SDK used for build 40 exposes sleep intervals and stages. The
+calculated Apple Sleep Score must be entered from Apple Health in Breakdown.
+Changing this number leaves sleeping hours and alarm times alone.
+
+By default, the number is saved locally by wake date in the same cache as
+the dashboard. Private test data stays separate. A local value takes precedence.
+Clear the field and save to return to a shared value or the 80 default.
+
+**Share with synced sleep** is available when Tracker already has a synced
+Health record for the selected date. On iPhone, Health sleep sync must also
+be enabled. Select the option when saving to share the number with your
+other device via Tracker. Clear the field with sharing selected to remove
+the shared score. Refresh the other device or refresh the chart for past dates.
+
+The app reads the latest Health record before saving, preserves its timestamp,
+and checks the response. A newer Health update can win a race. If the score
+cannot be confirmed, refresh and check the number. Use build 40 or newer on
+the importing iPhone so updated intervals preserve the optional score.

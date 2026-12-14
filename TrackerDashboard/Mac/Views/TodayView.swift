@@ -245,6 +245,8 @@ struct TodayView: View {
             let freeSet = Set(TrackerTime.freeTimeIntervals((sync.snapshot.freeTime ?? []) + mediaSync.trackedFreeTimeEntries(on: sync.snapshot.date), limit: total).flatMap { Array($0) })
             let free = min(max(0, analyzer.loggedMinutes - productive), freeSet.subtracting(productiveSet).count)
             VStack(alignment: .leading, spacing: 15) {
+                DayScoreView(score: sync.dayScore(analyzer, shared: sync.snapshot.healthSleep))
+                Divider()
                 HStack {
                     Text("Your day, so far").font(.headline)
                     Spacer()

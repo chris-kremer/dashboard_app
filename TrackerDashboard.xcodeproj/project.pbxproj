@@ -23,6 +23,8 @@
 		A20000000000000000000008 /* FoodEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* FoodEntry.swift */; };
 		A20000000000000000000009 /* SleepEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* SleepEntry.swift */; };
 		A2000000000000000000000A /* TrackerSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000A /* TrackerSnapshot.swift */; };
+		DA4100000000000000000000 /* DayScore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4000000000000000000000 /* DayScore.swift */; };
+		DA4200000000000000000000 /* DayScore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4000000000000000000000 /* DayScore.swift */; };
 		C02000000000000000000001 /* CoverageGapAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01000000000000000000001 /* CoverageGapAnalyzer.swift */; };
 		A2000000000000000000000B /* SyncState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000B /* SyncState.swift */; };
 		A2000000000000000000000C /* TrackerRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000C /* TrackerRequests.swift */; };
@@ -32,6 +34,7 @@
 		A20000000000000000000010 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* AppSettings.swift */; };
 		A20000000000000000000011 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* RootView.swift */; };
 		A20000000000000000000012 /* SharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* SharedViews.swift */; };
+		DA4100000000000000000001 /* DayScoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4000000000000000000001 /* DayScoreView.swift */; };
 		A20000000000000000000013 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* TodayView.swift */; };
 		A20000000000000000000014 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* TasksView.swift */; };
 		FA1000000000000000000002 /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
@@ -156,6 +159,7 @@
 		F52000000000000000000006 /* ProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1000000000000000000002 /* ProjectsView.swift */; };
 		F52000000000000000000007 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F51000000000000000000007 /* SettingsView.swift */; };
 		F52000000000000000000008 /* SharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* SharedViews.swift */; };
+		DA4200000000000000000001 /* DayScoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4000000000000000000001 /* DayScoreView.swift */; };
 		F52000000000000000000009 /* SleepEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001D /* SleepEditView.swift */; };
 		F5200000000000000000000A /* TaskRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5100000000000000000000A /* TaskRowView.swift */; };
 		F5200000000000000000000B /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5100000000000000000000B /* TasksView.swift */; };
@@ -246,6 +250,7 @@
 		A10000000000000000000008 /* FoodEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoodEntry.swift; sourceTree = "<group>"; };
 		A10000000000000000000009 /* SleepEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepEntry.swift; sourceTree = "<group>"; };
 		A1000000000000000000000A /* TrackerSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerSnapshot.swift; sourceTree = "<group>"; };
+		DA4000000000000000000000 /* DayScore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayScore.swift; sourceTree = "<group>"; };
 		C01000000000000000000001 /* CoverageGapAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverageGapAnalyzer.swift; sourceTree = "<group>"; };
 		A1000000000000000000000B /* SyncState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncState.swift; sourceTree = "<group>"; };
 		A1000000000000000000000C /* TrackerRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackerRequests.swift; sourceTree = "<group>"; };
@@ -255,6 +260,7 @@
 		A10000000000000000000010 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		A10000000000000000000012 /* SharedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedViews.swift; sourceTree = "<group>"; };
+		DA4000000000000000000001 /* DayScoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayScoreView.swift; sourceTree = "<group>"; };
 		A10000000000000000000013 /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
 		A10000000000000000000014 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		A10000000000000000000015 /* TaskRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskRowView.swift; sourceTree = "<group>"; };
@@ -403,6 +409,7 @@
 				A1000000000000000000002F /* FreeTimeEntry.swift */,
 				E10000000000000000000001 /* MediaModels.swift */,
 				A1000000000000000000000A /* TrackerSnapshot.swift */,
+				DA4000000000000000000000 /* DayScore.swift */,
 				C01000000000000000000001 /* CoverageGapAnalyzer.swift */,
 				A1000000000000000000000B /* SyncState.swift */,
 				A1000000000000000000000C /* TrackerRequests.swift */,
@@ -446,6 +453,7 @@
 			children = (
 				A10000000000000000000011 /* RootView.swift */,
 				A10000000000000000000012 /* SharedViews.swift */,
+				DA4000000000000000000001 /* DayScoreView.swift */,
 				A10000000000000000000013 /* TodayView.swift */,
 				A10000000000000000000014 /* TasksView.swift */,
 				FA1000000000000000000002 /* ProjectsView.swift */,
@@ -724,6 +732,7 @@
 				A2000000000000000000002C /* FreeTimeEntry.swift in Sources */,
 				E20000000000000000000001 /* MediaModels.swift in Sources */,
 				A2000000000000000000000A /* TrackerSnapshot.swift in Sources */,
+				DA4100000000000000000000 /* DayScore.swift in Sources */,
 				C02000000000000000000001 /* CoverageGapAnalyzer.swift in Sources */,
 				A2000000000000000000000B /* SyncState.swift in Sources */,
 				A2000000000000000000000C /* TrackerRequests.swift in Sources */,
@@ -737,6 +746,7 @@
 				D20000000000000000000003 /* HealthKitWorkoutStore.swift in Sources */,
 				A20000000000000000000011 /* RootView.swift in Sources */,
 				A20000000000000000000012 /* SharedViews.swift in Sources */,
+				DA4100000000000000000001 /* DayScoreView.swift in Sources */,
 				A20000000000000000000013 /* TodayView.swift in Sources */,
 				A20000000000000000000014 /* TasksView.swift in Sources */,
 				FA2000000000000000000005 /* ProjectsView.swift in Sources */,
@@ -811,6 +821,7 @@
 				F52000000000000000000006 /* ProjectsView.swift in Sources */,
 				F52000000000000000000007 /* SettingsView.swift in Sources */,
 				F52000000000000000000008 /* SharedViews.swift in Sources */,
+				DA4200000000000000000001 /* DayScoreView.swift in Sources */,
 				F52000000000000000000009 /* SleepEditView.swift in Sources */,
 				F5200000000000000000000A /* TaskRowView.swift in Sources */,
 				F5200000000000000000000B /* TasksView.swift in Sources */,
@@ -830,6 +841,7 @@
 				B2000000000000000000000B /* FreeTimeEntry.swift in Sources */,
 				E20000000000000000000004 /* MediaModels.swift in Sources */,
 				B2000000000000000000000C /* TrackerSnapshot.swift in Sources */,
+				DA4200000000000000000000 /* DayScore.swift in Sources */,
 				C02000000000000000000003 /* CoverageGapAnalyzer.swift in Sources */,
 				B2000000000000000000000D /* SyncState.swift in Sources */,
 				B2000000000000000000000E /* TrackerRequests.swift in Sources */,
@@ -976,7 +988,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 39;
+				CURRENT_PROJECT_VERSION = 40;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1003,7 +1015,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 39;
+				CURRENT_PROJECT_VERSION = 40;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1032,7 +1044,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 39;
+				CURRENT_PROJECT_VERSION = 40;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1066,7 +1078,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 39;
+				CURRENT_PROJECT_VERSION = 40;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1098,7 +1110,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 40;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1128,7 +1140,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 40;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;

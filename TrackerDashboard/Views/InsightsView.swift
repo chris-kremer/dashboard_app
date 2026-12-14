@@ -157,10 +157,11 @@ struct InsightsView: View {
     }
 
     private enum Metric: String, CaseIterable {
-        case focus = "Productive", tasks = "Finished", sleep = "Sleep"
+        case score = "Score", focus = "Focus", tasks = "Finished", sleep = "Sleep"
 
         var color: Color {
             switch self {
+            case .score: TrackerStyle.accent
             case .focus: TrackerStyle.accent
             case .tasks: TrackerStyle.life
             case .sleep: TrackerStyle.sleep
@@ -169,6 +170,7 @@ struct InsightsView: View {
 
         func value(_ day: InsightsHistory.Day) -> Int? {
             switch self {
+            case .score: nil // Computed with live media coverage below.
             case .focus: day.productive
             case .tasks: day.finished
             case .sleep: day.sleep
@@ -176,11 +178,12 @@ struct InsightsView: View {
         }
 
         func label(_ value: Int) -> String {
-            self == .tasks ? "\(value) task\(value == 1 ? "" : "s")" : TrackerTime.label(value)
+            if self == .score { return "\(value)/100" }
+            return self == .tasks ? "\(value) task\(value == 1 ? "" : "s")" : TrackerTime.label(value)
         }
     }
 
-    @State private var metric = Metric.focus
+    @State private var metric = Metric.score
     @State private var selectedHistoryDate: String?
     var section: InsightsSection = .overview
 
@@ -399,8 +402,16 @@ struct InsightsView: View {
         let selected = selectedHistoryDate ?? today
         var days = sync.insights.days
         days[today] = InsightsHistory.Day(sync.snapshot, health: sync.healthSleep, now: coverageNow)
-        let values = days.compactMapValues(metric.value)
-        let maximum = max(1, values.values.max() ?? 1)
+        let scores = metric == .score ? days.mapValues { day in
+            let snapshot = day.snapshot
+            let health = snapshot.date == today ? sync.healthSleep : snapshot.healthSleep
+            let analysis = CoverageGapAnalyzer(date: snapshot.date, schedule: snapshot.coverageSchedule,
+                freeTime: (snapshot.freeTime ?? []) + mediaSync.trackedFreeTimeEntries(on: snapshot.date),
+                healthSleep: health, manualSleep: snapshot.sleep, now: coverageNow)
+            return sync.dayScore(analysis, shared: snapshot.healthSleep)
+        } : [String: DayScore]()
+        let values = metric == .score ? scores.mapValues(\.total) : days.compactMapValues(metric.value)
+        let maximum = metric == .score ? 100 : max(1, values.values.max() ?? 1)
         let average = values.values.reduce(0, +) / max(1, values.count)
         return VStack(alignment: .leading, spacing: 15) {
             HStack {
@@ -447,6 +458,10 @@ struct InsightsView: View {
             if !values.isEmpty {
                 Text("Daily average · \(metric.label(average)) across \(values.count) recorded days")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if let score = scores[selected] {
+                Divider()
+                DayScoreView(score: score)
             }
             if !sync.insights.failed.isEmpty {
                 Text("Some days couldn’t refresh. Any saved values are still shown.").font(.caption).foregroundStyle(.secondary)

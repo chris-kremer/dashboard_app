@@ -427,6 +427,7 @@ struct LocalTestStoreTests {
             testStore: LocalTestStore(directory: directory.appendingPathComponent("projects")))
         try await testProjects(api: projectAPI, today: date)
         try await testHealthSleepSync(session: session, settings: settings, directory: directory.appendingPathComponent("health-sleep"), date: date)
+        try await testDayScore(directory: directory.appendingPathComponent("day-score"))
         try await testSleepRecovery(directory: directory.appendingPathComponent("sleep-recovery"), date: date)
         try await testHealthSleepController(session: session, directory: directory.appendingPathComponent("health-controller"), date: date)
         try await testScheduledTaskKeepsToday(session: session, directory: directory.appendingPathComponent("scheduled-task"), date: date)
@@ -921,6 +922,70 @@ struct LocalTestStoreTests {
     }
 
     @MainActor
+    static func testDayScore(directory: URL) async throws {
+        let date = "2026-10-12"
+        let day = Date.trackerDateFormatter.date(from: date)!
+        let noon = day.addingTimeInterval(12 * 3600)
+        var now = noon
+        var rows: [ScheduleItem] = []
+        func result(_ sleep: Int? = nil) -> DayScore {
+            let analysis = CoverageGapAnalyzer(date: date, schedule: rows, freeTime: [],
+                                               healthSleep: nil, manualSleep: nil, now: now)
+            return DayScore(coverage: analysis, sleepScore: sleep)
+        }
+        check(result().total == 16 && result().enteredSleep == nil, "No sleep score uses 80 out of 100")
+        check(result(0).total == 0 && result(101).total == 16 && result(-1).total == 16, "Zero is a real score and invalid values fall back")
+        let task = ScheduleItem(id: "a", rowNumber: 1, date: date, task: "Study", category: "Learning",
+                                priority: 8, start: "06:00", stop: "12:00", status: .done, taskId: "stable")
+        var copy = ScheduleItem(id: "b", rowNumber: 2, date: date, task: "Study", category: "Learning",
+                                adjustedPriority: 10, start: "07:00", stop: "09:00", status: .done, taskId: "stable")
+        rows = [task, copy]
+        check(result().loggedPercent == 50 && result().loggedPoints == 18 && result().taskPoints == 10,
+              "Overlapping intervals count once and rollover copies share a completion")
+        copy.taskId = "second"
+        rows = [task, copy]
+        check(result().taskPoints == 20, "User priority and adjusted priority both qualify")
+        now = day.addingTimeInterval(86400)
+        check(result().loggedPercent == 25, "Past dates use the whole day")
+        now = noon
+        copy.category = "Sports"
+        for state in [TaskStatus.open, .cancelled, .inProgress] {
+            copy.status = state
+            rows = [copy]
+            check(!result().workedOut && result().taskPoints == 0, "Planned, cancelled and running items earn no completion bonus")
+        }
+        copy.status = .logged
+        rows = [copy]
+        check(result().workoutPoints == 15 && result().taskPoints == 0, "A manually logged workout counts")
+        copy.category = "Other"
+        copy.source = "healthkit-workout"
+        rows = [copy, copy]
+        check(result().workoutPoints == 15, "Imported workout segments only earn the bonus once")
+        copy.date = "2026-10-11"
+        rows = [copy]
+        check(!result().workedOut, "Old workouts cannot earn today's points")
+        rows = (0..<5).map { number in
+            var item = task
+            item.taskId = String(number)
+            item.category = "Fitness"
+            item.start = "00:00"
+            return item
+        }
+        check(result(100).total == 100 && result(100).taskPoints == 30, "The four components cap at 100")
+        let cache = SharedCache(directory: directory)
+        let defaults = UserDefaults(suiteName: "score-\(UUID())")!
+        let settings = AppSettings(defaults: defaults, sharedDefaults: defaults, existingToken: { nil })
+        let sync = SyncController(cache: cache, settings: settings, updateSleepReminder: { _ in })
+        let key = sync.snapshot.date
+        try await sync.saveSleepScore(91, date: key, share: false)
+        check(cache.loadSleepScores()[key] == 91 && sync.snapshot.sleep == nil && !sync.canShareScore(on: key),
+              "A local score persists by date without creating a sleep record")
+        try await sync.saveSleepScore(nil, date: key, share: false)
+        check(cache.loadSleepScores()[key] == nil, "Removing a local score restores fallback")
+        print("Day score weighting, deduplication, historical coverage and persistence checks passed")
+    }
+
+    @MainActor
     static func testSleepRecovery(directory: URL, date: String) async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SleepTransport.self]
@@ -990,11 +1055,20 @@ struct LocalTestStoreTests {
         ], source: "healthkit", syncedAt: day)
         settings.syncHealthSleepEnabled = true
         SleepTransport.calls = []
-        SleepTransport.replies = [.failure(timeout), .success(try TrackerJSON.encoder.encode(health))]
+        SleepTransport.replies = [.success(Data("{}".utf8)), .failure(timeout), .success(try TrackerJSON.encoder.encode(health))]
         try await upgraded.syncHealthSleepToBackend(health)
-        check(SleepTransport.calls == ["PUT /health/sleep", "PUT /health/sleep"]
+        check(SleepTransport.calls == ["GET /health/sleep", "PUT /health/sleep", "PUT /health/sleep"]
               && upgraded.snapshot.healthSleep == health && upgraded.snapshot.sleep == row,
               "Health retries a transient timeout while preserving manual sleep")
+        var scored = health
+        scored.appleSleepScore = 92
+        SleepTransport.calls = []
+        SleepTransport.replies = [.success(try TrackerJSON.encoder.encode(["sleep": health])),
+                                  .success(try TrackerJSON.encoder.encode(scored))]
+        try await upgraded.saveSleepScore(92, date: date, share: true)
+        check(SleepTransport.calls == ["GET /health/sleep", "PUT /health/sleep"]
+              && cache.loadSnapshot()?.healthSleep == scored && upgraded.snapshot.sleep == row
+              && scored.hasSameSleepData(as: health), "A shared score leaves sleep samples and manual times intact")
         print("Sleep save, recovery, conflict and timeout checks passed")
     }
 

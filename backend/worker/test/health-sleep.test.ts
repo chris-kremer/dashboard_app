@@ -115,6 +115,16 @@ describe("cross-device Health sleep", () => {
         headers: { Authorization: "Bearer test-token" }
       }), env);
       expect(await response.json()).toEqual({ ...snapshot, healthSleep: sleep });
+      // A Day Score edit round-trips with the same sample timestamp and intervals.
+      const scored = { ...sleep, appleSleepScore: 92 };
+      const scoreUpdate = await worker.fetch(new Request("https://tracker/health/sleep", {
+        method: "PUT", headers: { Authorization: "Bearer test-token" }, body: JSON.stringify(scored)
+      }), env);
+      expect(await scoreUpdate.json()).toEqual(scored);
+      const refreshed = await worker.fetch(new Request(`https://tracker/snapshot?date=${sleep.date}`, {
+        headers: { Authorization: "Bearer test-token" }
+      }), env);
+      expect(await refreshed.json()).toEqual({ ...snapshot, healthSleep: scored });
       expect(snapshot.sleep).toEqual({ date: sleep.date, alarmTime: "07:30", plannedWake: "08:00" });
     } finally { read.mockRestore(); }
   });

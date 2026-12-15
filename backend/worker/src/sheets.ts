@@ -160,7 +160,7 @@ function sortSuggestions(
   return b.useCount - a.useCount || b.lastUsedDate.localeCompare(a.lastUsedDate);
 }
 
-export async function appendTask(env: Env, body: any): Promise<ScheduleItem> {
+export async function appendTask(env: Env, body: any, completedPlan?: ScheduleItem): Promise<ScheduleItem> {
   await ensureTaskIdentityColumn(env);
   const rowNumber = await nextRowNumber(env, "schedule");
   const values = [[
@@ -186,7 +186,10 @@ export async function appendTask(env: Env, body: any): Promise<ScheduleItem> {
     body.importedAt ?? "",
     body.taskId || crypto.randomUUID()
   ]];
-  await sheetsBatchUpdate(env, [buildExactTaskRowWrite(rowNumber, values)]);
+  // Commit the workout and its status-only credit together, even across a lost response.
+  const updates = [buildExactTaskRowWrite(rowNumber, values)];
+  if (completedPlan) updates.push(...buildTaskPatchValues(completedPlan.rowNumber, {status: "done"}));
+  await sheetsBatchUpdate(env, updates);
   return await readScheduleRow(env, rowNumber);
 }
 

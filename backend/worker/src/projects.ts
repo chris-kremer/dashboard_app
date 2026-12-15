@@ -1,6 +1,7 @@
 import { appendTask, buildTaskPatchValues, completeTask, readScheduleRow, patchTask, ensureTaskIdentityColumn, parseSchedule, readSnapshot, sheetsBatchUpdate, getAccessToken, SHEET_RANGES } from "./sheets";
 import { annotateReading, isBook, readingClock, readingLedger, reconcileReading, representative } from "./reading";
 import { validSleepDate } from "./health-sleep";
+import { workoutImport } from "./workouts";
 import type { Env, ScheduleItem } from "./types";
 
 export interface ProjectCompletionTask { title: string; estimateMinutes: number; priority: number }
@@ -192,7 +193,12 @@ export class ProjectCoordinator {
         if (path === "/tasks" && request.method === "POST") {
           const body: any = await request.json();
           if (String(body.status).trim().toLowerCase() === "finished") throw new Error("Use finishBook to finish a book");
-          const row = await appendTask(this.env, body);
+          const match = body.source === "healthkit-workout"
+            ? workoutImport(await readProjectSchedule(this.env), body) : undefined;
+          if (match?.existing) return response(match.existing, 200);
+          // iOS sends a placeholder 30 min per segment. These are actuals, not more planned work.
+          const entry = match ? { ...body, estimateMinutes: undefined, priority: undefined } : body;
+          const row = await appendTask(this.env, entry, match?.plan);
           const schedule = await this.afterTaskWrite(document);
           return response(schedule.find(r => r.rowId === row.rowId) ?? row, 201);
         }

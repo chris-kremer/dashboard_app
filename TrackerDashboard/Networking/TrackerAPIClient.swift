@@ -184,7 +184,7 @@ actor TrackerAPIClient {
             : (KeychainStore.shared.token(allowInteraction: false) ?? "")))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if !allowsKeychainInteraction && token.isEmpty {
-            throw APIError.httpStatus(401, "Open Tracker Dashboard to reconnect this widget.")
+            throw APIError.httpStatus(401, "Open Pumpkin Planner to reconnect this widget.")
         }
         if !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

@@ -15,11 +15,11 @@
 		</dict>
 	</array>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Choose timed events to copy into your day plan. Tracker only reads Calendar when you ask and never edits your events.</string>
+    <string>Choose timed events to copy into your day plan. Pumpkin Planner only reads Calendar when you ask and never edits your events.</string>
     <key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Tracker Dashboard</string>
+	<string>Pumpkin Planner</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconFile</key>

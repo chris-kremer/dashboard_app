@@ -1,6 +1,6 @@
 """Verify the signed Mac release before installing it.
 
-Run with python3 tests/check-mac-app-group.py "/path/to/Tracker Dashboard.app".
+Run with python3 tests/check-mac-app-group.py "/path/to/Pumpkin Planner.app".
 A valid signature alone does not ensure macOS authorizes shared container access.
 """
 import plistlib

@@ -9,11 +9,11 @@ enum TimelineWidgetDestination {
 #if os(macOS)
     static let url = macURL
     static let kind = "MacTimelineChartWidget"
-    static let displayName = "Tracker Timeline (Mac)"
+    static let displayName = "Pumpkin Planner Timeline (Mac)"
 #else
     static let url = iPhoneURL
     static let kind = "TimelineChartWidget"
-    static let displayName = "Tracker Timeline"
+    static let displayName = "Pumpkin Planner Timeline"
 #endif
 }
 
@@ -149,7 +149,7 @@ struct TimelineChartWidgetContent: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Label("Timeline hasn’t loaded", systemImage: "arrow.clockwise")
                         .font(.subheadline.weight(.medium))
-                    Text("Open Tracker Dashboard to sync your day.")
+                    Text("Open Pumpkin Planner to sync your day.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

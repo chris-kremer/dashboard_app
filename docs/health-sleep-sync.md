@@ -6,7 +6,7 @@ cache is not shared between devices, so the Mac never received Health sleep.
 ## Behavior
 
 - On iPhone, Settings → **Sync Health sleep between devices** opts in to uploading
-  sleep intervals and stages to the existing private Tracker backend. The setting
+  sleep intervals and stages to the existing private Pumpkin Planner backend. The setting
   defaults off. Disabling it stops future uploads; existing shared records remain.
 - Foreground refreshes and the existing Health observer upload changed sleep.
   Unchanged samples do not create repeated uploads. Failed uploads retain local

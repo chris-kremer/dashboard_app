@@ -314,7 +314,7 @@ struct TodayView: View {
                                 }
                                 Button("Cancel", role: .cancel) {}
                             } message: {
-                                Text("Tracker will save the last seven days of sleep intervals and stages from Apple Health and future updates to your private backend. You can turn this off in Settings.")
+                                Text("Pumpkin Planner will save the last seven days of sleep intervals and stages from Apple Health and future updates to your private backend. You can turn this off in Settings.")
                             }
                     } else if let error = sync.healthSleepSyncError {
                         Text(error).font(.caption).foregroundStyle(.orange)

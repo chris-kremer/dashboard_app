@@ -99,7 +99,7 @@ final class PlanReminders {
             }
             return remote
         } catch {
-            if warning == nil { warning = "Couldn’t update iPhone alerts. Tracker will retry when connected." }
+            if warning == nil { warning = "Couldn’t update iPhone alerts. Pumpkin Planner will retry when connected." }
             return defaults.bool(forKey: modeKey)
         }
     }
@@ -146,7 +146,7 @@ final class PlanReminders {
                 status = await center.notificationSettings().authorizationStatus
             }
             if status == .denied || (status == .notDetermined && !upcoming.isEmpty) {
-                warning = "Allow notifications for Tracker in system settings to get planned task alerts."
+                warning = "Allow notifications for Pumpkin Planner in system settings to get planned task alerts."
                 upcoming = []
             }
         }
@@ -170,7 +170,7 @@ final class PlanReminders {
             do { try await center.add(item.request) }
             catch {
                 center.removePendingNotificationRequests(withIdentifiers: [item.id])
-                warning = "Some task reminders couldn’t be scheduled. Tracker will retry on refresh."
+                warning = "Some task reminders couldn’t be scheduled. Pumpkin Planner will retry on refresh."
             }
         }
     }

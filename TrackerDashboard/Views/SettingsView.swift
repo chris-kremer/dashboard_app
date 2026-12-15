@@ -19,7 +19,7 @@ struct SettingsView: View {
                             if enabled { Task { await sync.refreshHealthSleep(checkHistory: true) } }
                             else { sync.healthSleepSyncError = nil }
                         }
-                    Text("Shares sleep intervals and stages from Apple Health with your private Tracker backend for your Mac. Includes the last seven days. Turning this off stops future uploads.")
+                    Text("Shares sleep intervals and stages from Apple Health with your private Pumpkin Planner backend for your Mac. Includes the last seven days. Turning this off stops future uploads.")
                         .font(.caption).foregroundStyle(.secondary)
                     if settings.syncHealthSleepEnabled {
                         Button(sync.refreshingHealthSleep ? "Syncing…" : "Sync last 7 days") { Task { await sync.refreshHealthSleep(checkHistory: true) } }
@@ -139,7 +139,7 @@ struct SettingsView: View {
                     }
                 } footer: {
                     Text(settings.usesLocalTestData
-                         ? "Connect with your own Tracker token to sync saved plans and tasks. Test data stays separate."
+                         ? "Connect with your own Pumpkin Planner token to sync saved plans and tasks. Test data stays separate."
                          : "API, token, and spreadsheet configuration.")
                 }
             }
@@ -167,13 +167,13 @@ private struct AdvancedSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Tracker backend") {
+            Section("Pumpkin Planner backend") {
                 TextField("Server URL", text: $baseURL)
                     .trackerURLInput()
                     .onChange(of: baseURL) { _, _ in token = "" }
                 SecureField("API token", text: $token)
                     .onSubmit { connect() }
-                Text("Use the existing token for your tracker backend. It is stored securely in this device’s Keychain.")
+                Text("Use the existing token for your Pumpkin Planner backend. It is stored securely in this device’s Keychain.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button(action: connect) {
                     if connecting {
@@ -210,7 +210,7 @@ private struct AdvancedSettingsView: View {
               !sync.isRefreshing, !mediaSync.isRefreshing, !sync.projectBusy else { return }
         guard let url = URL(string: enteredURL), url.scheme?.lowercased() == "https",
               url.host != nil, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
-            connectionError = "Enter the HTTPS address of your Tracker backend."
+            connectionError = "Enter the HTTPS address of your Pumpkin Planner backend."
             return
         }
         connecting = true

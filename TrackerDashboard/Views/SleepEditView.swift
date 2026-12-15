@@ -158,7 +158,7 @@ struct SleepEditView: View {
             Button("Replace", role: .destructive) { submit(replacing: row) }
             Button("Cancel", role: .cancel) {}
         } message: { row in
-            Text("Tracker already has a log for \(row.date) from \(row.sleepStart ?? "–") to \(row.actualWake ?? "–"), with alarm \(row.alarmTime ?? "–").")
+            Text("Pumpkin Planner already has a log for \(row.date) from \(row.sleepStart ?? "–") to \(row.actualWake ?? "–"), with alarm \(row.alarmTime ?? "–").")
         }
         .onAppear {
             guard !loaded else { return }

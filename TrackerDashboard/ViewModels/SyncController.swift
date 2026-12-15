@@ -116,7 +116,7 @@ final class SyncController {
 
     private func planFailure(_ error: Error) -> String {
         if case APIError.httpStatus(let status, _) = error {
-            if status == 401 { return "Check the Tracker connection in Settings (HTTP 401)." }
+            if status == 401 { return "Check the Pumpkin Planner connection in Settings (HTTP 401)." }
             return "Plan sync failed (HTTP \(status)). Saved changes will retry."
         }
         if let error = error as? URLError {
@@ -948,15 +948,15 @@ final class SyncController {
     private static func sleepFailure(_ error: Error) -> String {
         if let network = error as? URLError {
             if network.code == .timedOut { return "The sleep request timed out. Your times are saved on this device. Retry when connected." }
-            return "Couldn’t reach Tracker. Your times are saved on this device. Retry when connected."
+            return "Couldn’t reach Pumpkin Planner. Your times are saved on this device. Retry when connected."
         }
         if case APIError.httpStatus(let status, _) = error {
             if status == 401 || status == 403 {
-                return "Tracker rejected the connection. Check your account in Settings. Your draft is on this device."
+                return "Pumpkin Planner rejected the connection. Check your account in Settings. Your draft is on this device."
             }
             return "Sleep couldn’t sync (HTTP \(status)). Your draft is on this device."
         }
-        return "Tracker couldn’t verify the sleep log. Your draft is on this device."
+        return "Pumpkin Planner couldn’t verify the sleep log. Your draft is on this device."
     }
 
     func registerBackgroundRefresh() {

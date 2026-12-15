@@ -18,7 +18,7 @@ struct LockScreenStatusWidget: Widget {
                 .containerBackground(.background, for: .widget)
 #endif
         }
-        .configurationDisplayName("Tracker Status")
+        .configurationDisplayName("Pumpkin Planner Status")
         .description("Shows open task count or top task on the Lock Screen.")
         .supportedFamilies(Self.supportedFamilies)
     }

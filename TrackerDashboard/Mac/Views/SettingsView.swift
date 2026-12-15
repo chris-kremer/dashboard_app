@@ -43,10 +43,10 @@ struct SettingsView: View {
                                 else if focusEstimateAlerts { FocusAlerts.update(sync.snapshot.todayOpenTasks) }
                             }
                         }
-                    Text("One quiet notification when the next running task reaches its estimate while you’re away from Tracker.")
+                    Text("One quiet notification when the next running task reaches its estimate while you’re away from Pumpkin Planner.")
                         .font(.caption).foregroundStyle(.secondary)
                     if alertsUnavailable {
-                        Text("Allow notifications for Tracker Dashboard in System Settings.").font(.caption).foregroundStyle(.orange)
+                        Text("Allow notifications for Pumpkin Planner in System Settings.").font(.caption).foregroundStyle(.orange)
                     }
                 }
 
@@ -181,12 +181,12 @@ private struct AdvancedSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Tracker backend") {
+            Section("Pumpkin Planner backend") {
                 TextField("Server URL", text: $baseURL)
                     .trackerURLInput()
                 SecureField("API token", text: $token)
                     .onSubmit { connect() }
-                Text("Use the existing token for your tracker backend. It is stored securely in this Mac’s Keychain.")
+                Text("Use the existing token for your Pumpkin Planner backend. It is stored securely in this Mac’s Keychain.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button(action: connect) {
                     if connecting {

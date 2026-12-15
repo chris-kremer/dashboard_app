@@ -123,7 +123,7 @@ private struct DayScoreDetails: View {
                                 Toggle("Share with synced sleep", isOn: $share)
                                     .font(.subheadline)
                             }
-                            Text(share ? "Save this number to the existing Health sleep record in Tracker. Clear the field to remove the shared score." :
+                            Text(share ? "Save this number to the existing Health sleep record in Pumpkin Planner. Clear the field to remove the shared score." :
                                 "Saved on this device only. Clear the field to use the shared score or the default of 80.")
                                 .font(.caption).foregroundStyle(.secondary)
                             if !valid { Text("Enter a whole number from 0 to 100.").foregroundStyle(.red) }

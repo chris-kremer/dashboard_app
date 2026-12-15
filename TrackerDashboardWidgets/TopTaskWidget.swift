@@ -38,7 +38,7 @@ struct TopTaskWidgetView: View {
                     WidgetEmptyState(title: data.open.isEmpty ? "No open tasks" : "No tasks ready")
                 }
             } else {
-                WidgetEmptyState(title: "Open Tracker to sync", icon: "arrow.triangle.2.circlepath")
+                WidgetEmptyState(title: "Open Pumpkin Planner to sync", icon: "arrow.triangle.2.circlepath")
             }
         }
         .foregroundStyle(TrackerStyle.ink)

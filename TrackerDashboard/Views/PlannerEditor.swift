@@ -116,7 +116,7 @@ enum CalendarPlanReader {
     enum Failure: LocalizedError {
         case access
         var errorDescription: String? {
-            "To copy events, allow full Calendar access for Tracker Dashboard in Settings → Privacy & Security → Calendars. You can still plan manually."
+            "To copy events, allow full Calendar access for Pumpkin Planner in Settings → Privacy & Security → Calendars. You can still plan manually."
         }
     }
 
@@ -145,7 +145,7 @@ struct CalendarPlanPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Prefill from Calendar").font(.title2.bold())
-            Text("Save your plan to sync selected event titles and times across connected devices. Tracker leaves Calendar unchanged.")
+            Text("Save your plan to sync selected event titles and times across connected devices. Pumpkin Planner leaves Calendar unchanged.")
                 .font(.callout).foregroundStyle(.secondary)
             List(events) { event in
                 Toggle(isOn: Binding(get: { !excluded.contains(event.id) }, set: { include in

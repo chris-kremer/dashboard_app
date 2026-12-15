@@ -11,7 +11,7 @@ struct TaskListWidget: Widget {
                 .containerBackground(TrackerStyle.surface, for: .widget)
                 .widgetURL(DashboardWidgetOption.upNext.url)
         }
-        .configurationDisplayName("Tracker Tasks")
+        .configurationDisplayName("Pumpkin Planner Tasks")
         .description("Today's open tasks with start, pause and finish controls.")
         .supportedFamilies([.systemMedium, .systemLarge])
     }
@@ -37,7 +37,7 @@ struct TaskListWidgetContent: View {
             WidgetHeading(title: "Open tasks", icon: "checklist",
                           detail: data == nil ? nil : "\(tasks.count) left")
             if data == nil {
-                WidgetEmptyState(title: "Open Tracker to sync", icon: "arrow.triangle.2.circlepath")
+                WidgetEmptyState(title: "Open Pumpkin Planner to sync", icon: "arrow.triangle.2.circlepath")
             } else if tasks.isEmpty {
                 WidgetEmptyState(title: "No open tasks", detail: "Your list is clear.")
             } else {

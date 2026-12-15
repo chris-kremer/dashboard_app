@@ -1,6 +1,6 @@
 # Day planner
 
-The first time you open Tracker each local day, **Want to plan your day?** links straight to today’s grid. Close the card or switch tabs to dismiss it for the day. It stays out of the way if you already have a plan or open directly in today’s Planner. Each device remembers its own first opening.
+The first time you open Pumpkin Planner each local day, **Want to plan your day?** links straight to today’s grid. Close the card or switch tabs to dismiss it for the day. It stays out of the way if you already have a plan or open directly in today’s Planner. Each device remembers its own first opening.
 
 Choose **Planner** in the Mac sidebar (⌘6) or iPhone dock. Use the date picker to plan another day. Each day has its own draft.
 
@@ -9,17 +9,17 @@ Choose **Planner** in the Mac sidebar (⌘6) or iPhone dock. Use the date picker
 - Choose **Time blocks** for Breakfast, Lunch, Dinner, Private time, Break or a custom block. Tap an empty spot to add a block directly there.
 - Use **Prefill from Calendar** (the calendar with a plus on iPhone) to choose timed events. Grant Calendar access when prompted. Copying is optional and one-way. All-day and canceled events are skipped. Overnight events are clipped to the selected date. Importing the same event again skips existing copies.
 - Drag a block to move it. Tap to change the title, start or duration, or remove it. Adjacent blocks may share a boundary. Overlapping blocks sit side by side and the duration summary counts their shared minutes once.
-- Choose **Save plan** (⌘S on Mac). Saved plans sync through your Tracker backend. Drafts stay on the current device until you save. You can change days or tabs without losing a draft, but save before quitting.
+- Choose **Save plan** (⌘S on Mac). Saved plans sync through your Pumpkin Planner backend. Drafts stay on the current device until you save. You can change days or tabs without losing a draft, but save before quitting.
 
 ## Sync between Mac and iPhone
 
-Open the updated app once on each device. If Settings shows **Private test dataset**, choose **Connect to backend** and use your Tracker server and token. Test plans stay local. Existing connected installs automatically sync previously saved plans, including titles and times copied from Calendar. No Calendar access is needed on the receiving device.
+Open the updated app once on each device. If Settings shows **Private test dataset**, choose **Connect to backend** and use your Pumpkin Planner server and token. Test plans stay local. Existing connected installs automatically sync previously saved plans, including titles and times copied from Calendar. No Calendar access is needed on the receiving device.
 
 **Draft** marks edits that stay on this device until you save. **Pending** means the device saved a copy locally and is waiting to upload it. **Synced** means the last server check matched the saved version and all its blocks. To compare devices, open **Settings → Day planner** on each one. **Sync plans and tasks now** checks today’s plan and refreshes task status. Compare the block count and version. The check times can differ. The Planner options menu offers the same check for the date on screen.
 
 If a day is missing from the list or the list is behind, Planner asks the server for that date directly. A missing entry cannot erase your saved copy. Saving an empty plan explicitly clears that day on both devices. When edits conflict, **Use synced** takes the server version and **Save mine** publishes your grid. While a draft is open, Today, widgets and alerts follow the latest saved plan.
 
-Tracker checks on launch, on refresh and periodically while active, about every 20 seconds in Planner and Today. When the app wakes on a new day, Planner follows today unless you selected another date or have a draft or conflict open. iOS controls background and widget updates. If offline, reopen Tracker when connected or use **Retry**.
+Pumpkin Planner checks on launch, on refresh and periodically while active, about every 20 seconds in Planner and Today. When the app wakes on a new day, Planner follows today unless you selected another date or have a draft or conflict open. iOS controls background and widget updates. If offline, reopen Pumpkin Planner when connected or use **Retry**.
 
 **Running** shows actual timers above today’s grid, including tasks you start outside the plan. Tap a timer to jump to the task’s planned time, or to open Today for an unplanned task. If several tasks are running, scroll the timer row sideways. Active blocks are solid green with a play icon. A task in the tray gets a green outline. Pausing the task removes the highlight.
 
@@ -29,7 +29,7 @@ Once you save a plan for today, open to-dos outside it show **Not in plan** in T
 
 **Up next** follows the saved plan. A task in its scheduled slot comes first, then upcoming tasks in time order, then unfinished earlier tasks. The most recently missed block comes first among earlier tasks. Other available tasks follow in priority order. Snoozed tasks wait until their snooze ends.
 
-Project cards use this order within each project. Task widgets and iPhone Live Activity suggestions follow the synced plan. Widgets also check for changes independently when iOS refreshes them. Quick Wins and Deep Work keep their duration limits. Starting something outside the plan keeps your running timer accessible. Saving or clearing a plan asks the system to refresh the widgets. Tracker also prepares widget updates at task boundaries so the order can advance without a network request.
+Project cards use this order within each project. Task widgets and iPhone Live Activity suggestions follow the synced plan. Widgets also check for changes independently when iOS refreshes them. Quick Wins and Deep Work keep their duration limits. Starting something outside the plan keeps your running timer accessible. Saving or clearing a plan asks the system to refresh the widgets. Pumpkin Planner also prepares widget updates at task boundaries so the order can advance without a network request.
 
 In **Timeline**, the Plan row shows saved blocks in gray with dotted borders. Select a block to inspect its time and choose **Edit plan** to return to that date. On future days, Timeline shows just the plan. From Planner, use the options menu to show the saved plan in Timeline.
 
@@ -58,9 +58,9 @@ Choose **Add to draft** to place the suggestions together. You can undo that who
 
 ## Task start notifications
 
-**Settings → Day planner → Notify me when planned tasks start** is on by default for connected accounts. Allow notifications on each device where you want alerts. The switch is independent on each device. Open Tracker on iPhone once after updating to register for push alerts. The backend then sends task reminders directly to that iPhone, even while Tracker is closed. Mac schedules local reminders from the latest downloaded plan. The backend uses the configured Tracker time zone (Europe/Berlin). Tap to open Planner at that time. The alert never starts a timer. Calendar events, meals, breaks, custom blocks and drafts stay quiet.
+**Settings → Day planner → Notify me when planned tasks start** is on by default for connected accounts. Allow notifications on each device where you want alerts. The switch is independent on each device. Open Pumpkin Planner on iPhone once after updating to register for push alerts. The backend then sends task reminders directly to that iPhone, even while Pumpkin Planner is closed. Mac schedules local reminders from the latest downloaded plan. The backend uses the configured Pumpkin Planner time zone (Europe/Berlin). Tap to open Planner at that time. The alert never starts a timer. Calendar events, meals, breaks, custom blocks and drafts stay quiet.
 
-Save again to move or cancel alerts. Starting a task early, completing it or cancelling it suppresses its reminder when Tracker sees the update. A paused task can still get a reminder. While offline, the backend continues to use the last synced schedule and notification preference. Reconnect for changes to take effect. iPhone uses local reminders if push registration is unavailable. Delivery requires notification permission and can be affected by connectivity and Focus settings.
+Save again to move or cancel alerts. Starting a task early, completing it or cancelling it suppresses its reminder when Pumpkin Planner sees the update. A paused task can still get a reminder. While offline, the backend continues to use the last synced schedule and notification preference. Reconnect for changes to take effect. iPhone uses local reminders if push registration is unavailable. Delivery requires notification permission and can be affected by connectivity and Focus settings.
 
 ## Checks
 

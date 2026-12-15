@@ -245,11 +245,11 @@ private struct LockScreenDayScore: View {
                 .accessibilityElement(children: .combine)
             }
         } else if circular {
-            Image(systemName: "arrow.triangle.2.circlepath").accessibilityLabel("Open Tracker to sync Day Score")
+            Image(systemName: "arrow.triangle.2.circlepath").accessibilityLabel("Open Pumpkin Planner to sync Day Score")
         } else {
             VStack(alignment: .leading) {
                 Text("Day Score").font(.headline)
-                Text("Open Tracker to sync").font(.caption)
+                Text("Open Pumpkin Planner to sync").font(.caption)
             }
         }
     }
@@ -292,7 +292,7 @@ struct DashboardWidgetContent: View {
                 case .sleepSummary: sleep(data)
                 }
             } else {
-                emptyState("Waiting for your day", detail: "Open Tracker to sync your data.", icon: "arrow.triangle.2.circlepath")
+                emptyState("Waiting for your day", detail: "Open Pumpkin Planner to sync your data.", icon: "arrow.triangle.2.circlepath")
             }
         }
         .foregroundStyle(TrackerStyle.ink)
@@ -403,7 +403,7 @@ struct DashboardWidgetContent: View {
                 Spacer(minLength: 0)
             }
         } else {
-            WidgetEmptyState(title: "Nothing running", detail: "Open Tracker to add a task.", icon: "leaf.fill")
+            WidgetEmptyState(title: "Nothing running", detail: "Open Pumpkin Planner to add a task.", icon: "leaf.fill")
         }
     }
 
@@ -595,7 +595,7 @@ struct DashboardWidgetContent: View {
                 Spacer(minLength: 0)
             }
         } else {
-            emptyState("Sleep hasn’t synced", detail: data.snapshot.healthSleepError == nil ? "Your sleep appears after your next sync." : "Open Tracker to retry sleep sync.", icon: "moon")
+            emptyState("Sleep hasn’t synced", detail: data.snapshot.healthSleepError == nil ? "Your sleep appears after your next sync." : "Open Pumpkin Planner to retry sleep sync.", icon: "moon")
         }
     }
 

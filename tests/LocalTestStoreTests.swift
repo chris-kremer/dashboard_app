@@ -834,7 +834,7 @@ struct LocalTestStoreTests {
     static func testTimelineHomeWidget() {
         check(TimelineWidgetDestination.url.scheme == "trackerdashboardmac" && TimelineWidgetDestination.url.host == "timeline",
             "Native Mac widget opens the installed Mac app's Timeline URL")
-        check(TimelineWidgetDestination.kind == "MacTimelineChartWidget" && TimelineWidgetDestination.displayName == "Tracker Timeline (Mac)",
+        check(TimelineWidgetDestination.kind == "MacTimelineChartWidget" && TimelineWidgetDestination.displayName == "Pumpkin Planner Timeline (Mac)",
             "Native Mac widget is distinguishable from the iPhone widget")
         check(TimelineWidgetDestination.iPhoneURL.absoluteString == "trackerdashboard://timeline",
             "The iPhone widget keeps its existing destination")

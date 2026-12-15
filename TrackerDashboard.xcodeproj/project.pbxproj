@@ -319,7 +319,7 @@
 		A10000000000000000000027 /* TaskListWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskListWidget.swift; sourceTree = "<group>"; };
 		A10000000000000000000028 /* LockScreenStatusWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenStatusWidget.swift; sourceTree = "<group>"; };
 		A10000000000000000000029 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		A1000000000000000000002A /* TrackerDashboard.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TrackerDashboard.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000002A /* Pumpkin Planner.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Pumpkin Planner.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1000000000000000000002B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1000000000000000000002C /* TrackerDashboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TrackerDashboard.entitlements; sourceTree = "<group>"; };
 		A1000000000000000000002D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -329,7 +329,7 @@
 		B10000000000000000000002 /* MacRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRootView.swift; sourceTree = "<group>"; };
 		B10000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000000000000000000004 /* TrackerDashboardMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TrackerDashboardMac.entitlements; sourceTree = "<group>"; };
-		B10000000000000000000005 /* TrackerDashboardMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; name = TrackerDashboardMac.app; path = "Tracker Dashboard.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000005 /* Pumpkin Planner.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Pumpkin Planner.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C10000000000000000000001 /* SleepReminderScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepReminderScheduler.swift; sourceTree = "<group>"; };
 		C14700000000000000000001 /* PlanReminders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanReminders.swift; sourceTree = "<group>"; };
 		D10000000000000000000001 /* HealthSleepEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSleepEntry.swift; sourceTree = "<group>"; };
@@ -403,9 +403,9 @@
 		A00000000000000000000003 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				A1000000000000000000002A /* TrackerDashboard.app */,
+				A1000000000000000000002A /* Pumpkin Planner.app */,
 				A10000000000000000000023 /* TrackerDashboardWidgets.appex */,
-				B10000000000000000000005 /* TrackerDashboardMac.app */,
+				B10000000000000000000005 /* Pumpkin Planner.app */,
 				W10000000000000000000005 /* TrackerDashboardWatch.app */,
 			);
 			name = Products;
@@ -621,7 +621,7 @@
 			);
 			name = TrackerDashboard;
 			productName = TrackerDashboard;
-			productReference = A1000000000000000000002A /* TrackerDashboard.app */;
+			productReference = A1000000000000000000002A /* Pumpkin Planner.app */;
 			productType = "com.apple.product-type.application";
 		};
 		A00000000000000000000005 /* TrackerDashboardWidgets */ = {
@@ -657,7 +657,7 @@
 			);
 			name = TrackerDashboardMac;
 			productName = TrackerDashboardMac;
-			productReference = B10000000000000000000005 /* TrackerDashboardMac.app */;
+			productReference = B10000000000000000000005 /* Pumpkin Planner.app */;
 			productType = "com.apple.product-type.application";
 		};
 		W00000000000000000000005 /* TrackerDashboardWatch */ = {
@@ -1060,7 +1060,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 59;
+				CURRENT_PROJECT_VERSION = 60;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1072,7 +1072,8 @@
 				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = APPL;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_MODULE_NAME = TrackerDashboard;
+				PRODUCT_NAME = "Pumpkin Planner";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -1087,7 +1088,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 59;
+				CURRENT_PROJECT_VERSION = 60;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1099,7 +1100,8 @@
 				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = APPL;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_MODULE_NAME = TrackerDashboard;
+				PRODUCT_NAME = "Pumpkin Planner";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -1116,7 +1118,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 59;
+				CURRENT_PROJECT_VERSION = 60;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1150,7 +1152,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 59;
+				CURRENT_PROJECT_VERSION = 60;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1182,7 +1184,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 59;
+				CURRENT_PROJECT_VERSION = 60;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1197,7 +1199,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.mac;
 				REGISTER_APP_GROUPS = YES;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = APPL;
-				PRODUCT_NAME = "Tracker Dashboard";
+				PRODUCT_MODULE_NAME = Tracker_Dashboard;
+				PRODUCT_NAME = "Pumpkin Planner";
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -1212,7 +1215,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 59;
+				CURRENT_PROJECT_VERSION = 60;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1227,7 +1230,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.mac;
 				REGISTER_APP_GROUPS = YES;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = APPL;
-				PRODUCT_NAME = "Tracker Dashboard";
+				PRODUCT_MODULE_NAME = Tracker_Dashboard;
+				PRODUCT_NAME = "Pumpkin Planner";
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_EMIT_LOC_STRINGS = YES;

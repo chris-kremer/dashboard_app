@@ -1,4 +1,4 @@
-# Tracker Dashboard Manual Verification Checklist
+# Pumpkin Planner Manual Verification Checklist
 
 ## Sheet Migration
 

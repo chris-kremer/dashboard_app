@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "B00000000000000000000005"
-               BuildableName = "Tracker Dashboard.app"
+               BuildableName = "Pumpkin Planner.app"
                BlueprintName = "TrackerDashboardMac"
                ReferencedContainer = "container:TrackerDashboard.xcodeproj">
             </BuildableReference>
@@ -43,7 +43,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "B00000000000000000000005"
-            BuildableName = "Tracker Dashboard.app"
+            BuildableName = "Pumpkin Planner.app"
             BlueprintName = "TrackerDashboardMac"
             ReferencedContainer = "container:TrackerDashboard.xcodeproj">
          </BuildableReference>
@@ -59,7 +59,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "B00000000000000000000005"
-            BuildableName = "Tracker Dashboard.app"
+            BuildableName = "Pumpkin Planner.app"
             BlueprintName = "TrackerDashboardMac"
             ReferencedContainer = "container:TrackerDashboard.xcodeproj">
          </BuildableReference>

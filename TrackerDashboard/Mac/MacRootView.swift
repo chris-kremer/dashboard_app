@@ -62,7 +62,7 @@ struct MacRootView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $navigation.selectedSection) {
-                Section("Dashboard") {
+                Section("Pumpkin Planner") {
                     ForEach(TrackerSection.allCases.filter { $0 != .settings }) { section in
                         Label(section.title, systemImage: section.systemImage)
                             .badge(section == .tasks ? sync.snapshot.todayOpenTasks.count : 0)
@@ -75,7 +75,7 @@ struct MacRootView: View {
                 }
             }
             .listStyle(.sidebar)
-            .navigationTitle("Tracker")
+            .navigationTitle("Pumpkin Planner")
             .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
@@ -292,7 +292,7 @@ struct MacDashboardCommands: Commands {
                 .keyboardShortcut(",", modifiers: .command)
                 .disabled(actions == nil)
         }
-        CommandMenu("Dashboard") {
+        CommandMenu("Go") {
             ForEach(Array([TrackerSection.today, .tasks, .timeline, .insights, .settings, .planner].enumerated()), id: \.element.id) { index, section in
                 Button(section.title) { actions?.navigate(section) }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)

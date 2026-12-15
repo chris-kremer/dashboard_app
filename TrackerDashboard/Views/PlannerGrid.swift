@@ -84,10 +84,60 @@ private struct GridDrop: DropDelegate {
 
 #endif
 
+/// Keep the actual timers visible even when their planned times are offscreen.
+struct PlannerRunningBar: View {
+    let timers: [PlanTaskState.Running]
+    let blocks: [PlanBlock]
+    let show: (PlanBlock?) -> Void
+
+    var body: some View {
+        Group {
+            if timers.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(timers) { timer in
+                            item(timer).frame(width: 290)
+                            Divider()
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else if let timer = timers.first {
+                item(timer)
+            }
+        }
+        .background(TrackerStyle.soft)
+    }
+
+    private func item(_ timer: PlanTaskState.Running) -> some View {
+        let block = blocks.first(where: timer.matches)
+        return Button { show(block) } label: {
+            HStack(spacing: 8) {
+                Label("Running", systemImage: "play.fill")
+                    .font(.caption.bold()).fixedSize()
+                Text(timer.task.task).font(.subheadline.weight(.semibold))
+                    .lineLimit(1).foregroundStyle(TrackerStyle.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(timer.start, style: .timer)
+                    .font(.system(.subheadline, design: .rounded).bold()).monospacedDigit()
+                    .multilineTextAlignment(.trailing).frame(width: 68)
+                Image(systemName: block == nil ? "arrow.up.right" : "scope")
+                    .font(.caption.bold())
+            }
+            .foregroundStyle(TrackerStyle.accent)
+            .padding(.horizontal, 12).frame(minHeight: 38)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(block.map { "Jump to \($0.time)" } ?? "Outside the plan · Open Today")
+        .accessibilityHint(block == nil ? "Show active tasks in Today" : "Jump to planned block")
+    }
+}
+
 struct PlannerGrid: View {
     @Environment(\.colorSchemeContrast) private var contrast
     let plan: DayPlan
-    let completion: PlanCompletion
+    let taskState: PlanTaskState
     let drag: PlanDrag
     let today: Bool
     let initial: Int
@@ -113,7 +163,7 @@ struct PlannerGrid: View {
                                 .planDrag(block, isNew: false, drag: drag, plan: plan)
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(block.title), \(block.time)")
-                                .accessibilityValue(completion.contains(block) ? "Completed" : "")
+                                .accessibilityValue(taskState.isRunning(block) ? "Running" : taskState.isCompleted(block) ? "Completed" : "")
                                 .accessibilityHint("Edit block")
                                 .accessibilityAddTraits(.isButton).accessibilityAction { edit(block) }
                                 .offset(x: gutter + CGFloat(place.column) * span, y: CGFloat(block.start) * scale)
@@ -153,7 +203,7 @@ struct PlannerGrid: View {
             }
             .onChange(of: reveal) { _, target in
                 guard let target else { return }
-                withAnimation { reader.scrollTo(max(0, target / 60 - 1), anchor: UnitPoint(x: 0, y: 0.06)) }
+                withAnimation { reader.scrollTo(target / 60, anchor: .top) }
                 reveal = nil
             }
         }
@@ -207,35 +257,46 @@ struct PlannerGrid: View {
     }
 
     private func tile(_ block: PlanBlock, span: CGFloat) -> some View {
-        let done = completion.contains(block)
+        let done = taskState.isCompleted(block)
+        let running = taskState.isRunning(block)
         let gray = contrast == .increased ? TrackerStyle.ink : TrackerStyle.unplannedInk
-        let color = done ? gray : block.kind.tint
+        let color = running ? TrackerStyle.background : done ? gray : block.kind.tint
         let height = max(22, CGFloat(block.duration) * scale - 3)
         return HStack(spacing: 8) {
-            Capsule().fill(color).frame(width: 4).padding(.vertical, 4)
-            if span > 165 {
-                Image(systemName: done ? "checkmark.circle.fill" : block.kind.symbol)
-                    .font(.caption.weight(.semibold)).foregroundStyle(color)
+            if running {
+                Image(systemName: "play.circle.fill").font(.subheadline.bold()).foregroundStyle(color)
+            } else {
+                Capsule().fill(color).frame(width: 4).padding(.vertical, 4)
+                if span > 165 {
+                    Image(systemName: done ? "checkmark.circle.fill" : block.kind.symbol)
+                        .font(.caption.weight(.semibold)).foregroundStyle(color)
+                }
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(block.title).font(.subheadline.weight(.semibold))
                     .strikethrough(done)
-                    .foregroundStyle(done ? gray : Color.primary)
+                    .foregroundStyle(running ? color : done ? gray : Color.primary)
                     .lineLimit(height > 66 ? 2 : 1)
                 if height > 40 {
-                    Text(block.time).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                    Text(block.time).font(.caption.monospacedDigit())
+                        .foregroundStyle(running ? color : Color.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            if span > 205 {
+            if running && span > 205 {
+                Text("Running").font(.caption2.bold()).fixedSize()
+                    .foregroundStyle(TrackerStyle.accent)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(color, in: Capsule())
+            } else if span > 205 {
                 Text(TrackerTime.label(block.duration)).font(.caption.weight(.semibold)).foregroundStyle(color)
             }
         }
-        .padding(.leading, 5).padding(.trailing, 10)
+        .padding(.leading, running ? 9 : 5).padding(.trailing, 10)
         .frame(width: max(1, span - 3), height: height, alignment: .leading)
-        .background(color.opacity(0.12))
+        .background(running ? TrackerStyle.accent : color.opacity(0.12))
         .background(TrackerStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: 9))
-        .help(done ? "Completed · \(block.title) · \(block.time)" : "\(block.title) · \(block.time)")
+        .help((running ? "Running · " : done ? "Completed · " : "") + "\(block.title) · \(block.time)")
     }
 }

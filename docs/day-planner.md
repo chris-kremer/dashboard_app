@@ -19,6 +19,8 @@ Open the updated app once on each device. If Settings shows **Private test datas
 
 Tracker checks for plan changes on launch, on refresh and every minute while active. It also asks iOS to refresh in the background. iOS controls when background and widget updates run. Open the app for a fresh check.
 
+**Running** shows actual timers above today’s grid, including tasks you start outside the plan. Tap a timer to jump to the task’s planned time, or to open Today for an unplanned task. If several tasks are running, scroll the timer row sideways. Active blocks are solid green with a play icon. A task in the tray gets a green outline. Pausing the task removes the highlight.
+
 Completed to-dos stay in their time slots with a gray background and a line through the title. Wider blocks also show a checkmark. Times stay readable, and you can still edit or move a completed block. Reopening the task restores its usual appearance.
 
 Once you save a plan for today, open to-dos outside it show **Not in plan** in Today, the task list and Projects. Their titles and project names turn gray unless Increase Contrast is on. You can still start, edit and finish them as usual. Saving changes updates the labels. Saving an empty plan removes them.

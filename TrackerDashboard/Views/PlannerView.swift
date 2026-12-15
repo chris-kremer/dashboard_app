@@ -159,13 +159,16 @@ struct PlannerView: View {
         @Bindable var navigation = navigation
         let key = Date.trackerDateFormatter.string(from: navigation.planDate)
         let plan = sync.plans.plan(for: key)
-        let completion = PlanCompletion(day: key, snapshot: sync.snapshot, history: sync.projectCatalog.schedule)
-        GeometryReader { proxy in
-            PlannerBoard(day: $navigation.planDate, reveal: $navigation.planReveal, plan: plan,
-                         completion: completion, tasks: plan.available(sync.snapshot.openTasks, on: key),
-                         compact: proxy.size.width < 720)
-                .id(ObjectIdentifier(plan))
-                .task(id: key) { await sync.refreshPlans(including: key) }
+        SwiftUI.TimelineView(.everyMinute) { _ in
+            let state = PlanTaskState(day: key, snapshot: sync.snapshot, history: sync.projectCatalog.schedule,
+                                      sessionStarts: sync.sessionStarts)
+            GeometryReader { proxy in
+                PlannerBoard(day: $navigation.planDate, reveal: $navigation.planReveal, plan: plan,
+                             taskState: state, tasks: plan.available(sync.snapshot.openTasks, on: key),
+                             compact: proxy.size.width < 720)
+                    .id(ObjectIdentifier(plan))
+                    .task(id: key) { await sync.refreshPlans(including: key) }
+            }
         }
         .background(TrackerStyle.background)
     }
@@ -177,7 +180,7 @@ struct PlannerBoard: View {
     @Binding var day: Date
     @Binding var reveal: Int?
     let plan: DayPlan
-    let completion: PlanCompletion
+    let taskState: PlanTaskState
     let tasks: [ScheduleItem]
     let compact: Bool
     @State private var showBlocks = false
@@ -342,7 +345,13 @@ struct PlannerBoard: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             Divider()
-            PlannerGrid(plan: plan, completion: completion, drag: drag, today: today, initial: plan.blocks.first?.start ?? start,
+            if !taskState.running.isEmpty {
+                PlannerRunningBar(timers: taskState.running, blocks: plan.blocks) { block in
+                    if let block { reveal = block.start }
+                    else { navigation.selectedSection = .today }
+                }
+            }
+            PlannerGrid(plan: plan, taskState: taskState, drag: drag, today: today, initial: plan.blocks.first?.start ?? start,
                         reveal: $reveal, edit: { editing = $0 })
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -404,14 +413,17 @@ struct PlannerBoard: View {
 
     private func card(_ block: PlanBlock, detail: String?) -> some View {
         let scale = CGFloat(min(180, block.duration))
+        let running = taskState.isRunning(block)
         return HStack(spacing: 9) {
-            Image(systemName: block.kind.symbol).font(.system(size: 14, weight: .semibold))
+            Image(systemName: running ? "play.circle.fill" : block.kind.symbol).font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(block.kind.tint)
             VStack(alignment: .leading, spacing: 4) {
                 Text(block.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                 HStack(spacing: 5) {
                     Text(TrackerTime.label(block.duration)).fontWeight(.semibold).foregroundStyle(block.kind.tint)
-                    if let detail, !detail.isEmpty {
+                    if running {
+                        Text("Running").fontWeight(.bold).foregroundStyle(TrackerStyle.accent).lineLimit(1)
+                    } else if let detail, !detail.isEmpty {
                         Text(detail).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }.font(.caption)
@@ -423,6 +435,9 @@ struct PlannerBoard: View {
         .frame(width: compact ? 150 + scale * 0.85 : nil, height: compact ? 78 : 56 + scale * 0.7)
         .frame(maxWidth: compact ? nil : .infinity, alignment: .leading)
         .background(block.kind.tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 13))
+        .overlay {
+            if running { RoundedRectangle(cornerRadius: 13).strokeBorder(TrackerStyle.accent, lineWidth: 2) }
+        }
         .contentShape(Rectangle())
         .onTapGesture { add(block) }
         .planDrag(block, isNew: true, drag: drag, plan: plan)

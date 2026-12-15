@@ -117,11 +117,23 @@ struct PlanBlock: Codable, Equatable, Identifiable {
     }
 }
 
-/// Completion belongs to the task, never to the saved plan or draft.
-struct PlanCompletion {
-    private let keys: Set<String>
+/// The grid and tray reflect live task state without editing the saved plan.
+struct PlanTaskState {
+    struct Running: Identifiable {
+        let task: ScheduleItem
+        let start: Date
+        var id: String { task.id }
 
-    init(day: String, snapshot: TrackerSnapshot, history: [ScheduleItem]) {
+        func matches(_ block: PlanBlock) -> Bool {
+            block.kind == .task && (block.sourceKey == task.logicalTaskKey || block.sourceKey == "row:" + id)
+        }
+    }
+
+    private let completed: Set<String>
+    let running: [Running]
+
+    init(day: String, snapshot: TrackerSnapshot, history: [ScheduleItem],
+         sessionStarts: [String: Date] = [:], now: Date = .now) {
         // Today's snapshot includes optimistic edits. A future plan can also
         // contain today's tasks, unless a newer occurrence takes precedence.
         var latest: [String: ScheduleItem] = [:]
@@ -131,7 +143,7 @@ struct PlanCompletion {
             latest[key] = row
         }
         if day >= snapshot.date {
-            for row in snapshot.schedule where row.date == snapshot.date { include(row) }
+            for row in snapshot.coverageSchedule where row.date == snapshot.date { include(row) }
         }
         if day != snapshot.date {
             for row in history where row.date == day { include(row) }
@@ -142,12 +154,28 @@ struct PlanCompletion {
             // A task can receive a stable ID after it was placed in Planner.
             done.insert("row:" + row.id)
         }
-        keys = done
+        completed = done
+        // A planned interval never starts a timer. Paused rows also carry
+        // in_progress, so require a real start and an open interval.
+        if day == snapshot.date && day == Date.trackerDateFormatter.string(from: now) {
+            running = latest.values.compactMap { row -> Running? in
+                guard row.isOpenDisplayTask, row.stop == nil,
+                      let start = sessionStarts[row.id] ?? row.dateTime(from: row.start),
+                      start <= now else { return nil }
+                return Running(task: row, start: start)
+            }.sorted { ($0.start, $0.id) > ($1.start, $1.id) }
+        } else {
+            running = []
+        }
     }
 
-    func contains(_ block: PlanBlock) -> Bool {
+    func isCompleted(_ block: PlanBlock) -> Bool {
         guard block.kind == .task, let key = block.sourceKey else { return false }
-        return keys.contains(key)
+        return completed.contains(key)
+    }
+
+    func isRunning(_ block: PlanBlock) -> Bool {
+        running.contains { $0.matches(block) }
     }
 }
 

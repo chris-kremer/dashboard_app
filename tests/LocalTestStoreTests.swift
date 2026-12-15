@@ -595,29 +595,72 @@ struct LocalTestStoreTests {
         unrelated.sourceKey = "task:other"
         var snapshot = TrackerSnapshot(serverTime: Date(), date: day, schedule: [task], openTasks: [],
                                        caffeine: [], food: [])
-        func completion(_ date: String, _ history: [ScheduleItem] = []) -> PlanCompletion {
-            PlanCompletion(day: date, snapshot: snapshot, history: history)
+        func completion(_ date: String, _ history: [ScheduleItem] = []) -> PlanTaskState {
+            PlanTaskState(day: date, snapshot: snapshot, history: history)
         }
         let today = completion(day)
-        check(today.contains(renamed) && today.contains(legacy), "Match completed blocks by stable or original row identity")
-        check(!today.contains(event) && !today.contains(unrelated), "Same-title tasks and non-task blocks stay unchanged")
-        check(!completion(yesterday).contains(finished), "No retroactive completion on earlier days")
+        check(today.isCompleted(renamed) && today.isCompleted(legacy), "Match completed blocks by stable or original row identity")
+        check(!today.isCompleted(event) && !today.isCompleted(unrelated), "Same-title tasks and non-task blocks stay unchanged")
+        check(!completion(yesterday).isCompleted(finished), "No retroactive completion on earlier days")
         var earlier = task
         earlier.date = yesterday
-        check(completion(yesterday, [earlier]).contains(finished), "Historical day uses its own task status")
+        check(completion(yesterday, [earlier]).isCompleted(finished), "Historical day uses its own task status")
         var copy = ScheduleItem(id: "schedule:2", rowNumber: 2, date: tomorrow, task: "Study", category: "Work",
                                 status: .open, taskId: "stable")
-        check(completion(tomorrow).contains(finished) && !completion(tomorrow, [copy]).contains(finished),
+        check(completion(tomorrow).isCompleted(finished) && !completion(tomorrow, [copy]).isCompleted(finished),
               "Early completion carries forward unless the planned day has a fresh copy")
         copy.date = day
         snapshot.schedule = [copy, task]
-        check(!completion(day).contains(finished), "A newer open interval takes precedence regardless of row order")
+        check(!completion(day).isCompleted(finished), "A newer open interval takes precedence regardless of row order")
         for status in [TaskStatus.open, .inProgress, .cancelled, .logged] {
             snapshot.schedule = [task]
             snapshot.schedule[0].status = status
-            check(!completion(day, [task]).contains(finished), "Only done tasks are crossed out, even with stale project data")
+            check(!completion(day, [task]).isCompleted(finished), "Only done tasks are crossed out, even with stale project data")
         }
         print("Planner completion, reopening, matching and day isolation passed")
+    }
+
+    static func testRunningPlanTasks() {
+        let day = "2026-12-15"
+        let now = Date.trackerDateFormatter.date(from: day)!.addingTimeInterval(12 * 3600)
+        let active = ScheduleItem(id: "schedule:1", rowNumber: 1, date: day, task: "Study", category: "Work",
+                                  start: "11:30", status: .inProgress, taskId: "stable")
+        let second = ScheduleItem(id: "schedule:2", rowNumber: 2, date: day, task: "Study", category: "Work",
+                                  start: "11:45", status: .inProgress)
+        var snapshot = TrackerSnapshot(serverTime: now, date: day, schedule: [active], openTasks: [active, second],
+                                       caffeine: [], food: [])
+        let precise = now.addingTimeInterval(-1791)
+        func state(_ date: String = day, starts: [String: Date] = [:]) -> PlanTaskState {
+            PlanTaskState(day: date, snapshot: snapshot, history: [active], sessionStarts: starts, now: now)
+        }
+        var block = PlanBlock.task(active, now: now).moved(to: 1080)
+        block.title = "Renamed"
+        var other = block
+        other.sourceKey = "task:other"
+        let timers = state(starts: [active.id: precise])
+        check(timers.running.map(\.id) == [second.id, active.id] && timers.running.last?.start == precise,
+              "Every real timer appears once, including tasks outside the plan and optimistic starts")
+        check(timers.isRunning(block) && timers.isRunning(block.moved(to: 10)) && !timers.isRunning(other),
+              "Actual timer, not the block's title or scheduled time, controls the running state")
+        var legacy = block
+        legacy.sourceKey = "row:" + active.id
+        check(timers.running.last!.matches(legacy), "Jump target survives assigning a stable ID")
+        legacy.kind = .calendar
+        check(!timers.isRunning(legacy), "Calendar blocks never inherit timers")
+        check(state("2026-12-16").running.isEmpty && state("2026-12-14").running.isEmpty,
+              "Running state stays on today's grid")
+        snapshot.schedule[0].stop = "11:50"
+        check(!state().isRunning(block), "Pause overrides a stale open-task copy")
+        snapshot.schedule[0].stop = nil
+        snapshot.schedule[0].start = "12:01"
+        check(!state().isRunning(block), "Future starts are not running")
+        snapshot.schedule[0].start = nil
+        check(!state().isRunning(block), "A planned block alone never indicates a running task")
+        snapshot.schedule[0].start = "11:30"
+        snapshot.schedule[0].status = .done
+        let finished = state(starts: [active.id: precise])
+        check(finished.isCompleted(block) && !finished.isRunning(block), "Finishing replaces the running state")
+        print("Planner timers, simultaneous and unplanned tasks, date boundaries, pause and completion passed")
     }
 
     static func testDayPlan(directory: URL) throws {
@@ -1026,6 +1069,7 @@ struct LocalTestStoreTests {
         try await testReadingActions(directory: directory.appendingPathComponent("reading-actions"))
         try testDayPlan(directory: directory)
         testPlanCompletion()
+        testRunningPlanTasks()
         try await testPlanSync(directory: directory.appendingPathComponent("plan-sync"))
         try testPlanAutoFill(directory: directory)
         testDayProjection()

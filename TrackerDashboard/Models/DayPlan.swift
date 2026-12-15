@@ -117,6 +117,40 @@ struct PlanBlock: Codable, Equatable, Identifiable {
     }
 }
 
+/// Completion belongs to the task, never to the saved plan or draft.
+struct PlanCompletion {
+    private let keys: Set<String>
+
+    init(day: String, snapshot: TrackerSnapshot, history: [ScheduleItem]) {
+        // Today's snapshot includes optimistic edits. A future plan can also
+        // contain today's tasks, unless a newer occurrence takes precedence.
+        var latest: [String: ScheduleItem] = [:]
+        func include(_ row: ScheduleItem) {
+            let key = PlanBlock.taskKey(row)
+            if let old = latest[key], (old.date, old.rowNumber) >= (row.date, row.rowNumber) { return }
+            latest[key] = row
+        }
+        if day >= snapshot.date {
+            for row in snapshot.schedule where row.date == snapshot.date { include(row) }
+        }
+        if day != snapshot.date {
+            for row in history where row.date == day { include(row) }
+        }
+        var done = Set<String>()
+        for (key, row) in latest where row.status == .done {
+            done.insert(key)
+            // A task can receive a stable ID after it was placed in Planner.
+            done.insert("row:" + row.id)
+        }
+        keys = done
+    }
+
+    func contains(_ block: PlanBlock) -> Bool {
+        guard block.kind == .task, let key = block.sourceKey else { return false }
+        return keys.contains(key)
+    }
+}
+
 struct PlanRecord: Codable, Equatable {
     let date: String
     let revision: Int

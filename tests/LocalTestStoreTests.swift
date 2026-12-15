@@ -580,6 +580,46 @@ struct LocalTestStoreTests {
         print("Two-device plan sync, offline retry, widget ordering, migration, conflicts and clearing passed")
     }
 
+    static func testPlanCompletion() {
+        let day = "2026-12-15", tomorrow = "2026-12-16", yesterday = "2026-12-14"
+        let task = ScheduleItem(id: "schedule:1", rowNumber: 1, date: day, task: "Study", category: "Work",
+                                status: .done, taskId: "stable")
+        let finished = PlanBlock.task(task, now: Date())
+        var renamed = finished
+        renamed.title = "Chapter 2"
+        var legacy = finished
+        legacy.sourceKey = "row:" + task.id
+        var event = finished
+        event.kind = .calendar
+        var unrelated = finished
+        unrelated.sourceKey = "task:other"
+        var snapshot = TrackerSnapshot(serverTime: Date(), date: day, schedule: [task], openTasks: [],
+                                       caffeine: [], food: [])
+        func completion(_ date: String, _ history: [ScheduleItem] = []) -> PlanCompletion {
+            PlanCompletion(day: date, snapshot: snapshot, history: history)
+        }
+        let today = completion(day)
+        check(today.contains(renamed) && today.contains(legacy), "Match completed blocks by stable or original row identity")
+        check(!today.contains(event) && !today.contains(unrelated), "Same-title tasks and non-task blocks stay unchanged")
+        check(!completion(yesterday).contains(finished), "No retroactive completion on earlier days")
+        var earlier = task
+        earlier.date = yesterday
+        check(completion(yesterday, [earlier]).contains(finished), "Historical day uses its own task status")
+        var copy = ScheduleItem(id: "schedule:2", rowNumber: 2, date: tomorrow, task: "Study", category: "Work",
+                                status: .open, taskId: "stable")
+        check(completion(tomorrow).contains(finished) && !completion(tomorrow, [copy]).contains(finished),
+              "Early completion carries forward unless the planned day has a fresh copy")
+        copy.date = day
+        snapshot.schedule = [copy, task]
+        check(!completion(day).contains(finished), "A newer open interval takes precedence regardless of row order")
+        for status in [TaskStatus.open, .inProgress, .cancelled, .logged] {
+            snapshot.schedule = [task]
+            snapshot.schedule[0].status = status
+            check(!completion(day, [task]).contains(finished), "Only done tasks are crossed out, even with stale project data")
+        }
+        print("Planner completion, reopening, matching and day isolation passed")
+    }
+
     static func testDayPlan(directory: URL) throws {
         let day = "2026-10-29"
         let midnight = Date.trackerDateFormatter.date(from: day)!
@@ -985,6 +1025,7 @@ struct LocalTestStoreTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
         try await testReadingActions(directory: directory.appendingPathComponent("reading-actions"))
         try testDayPlan(directory: directory)
+        testPlanCompletion()
         try await testPlanSync(directory: directory.appendingPathComponent("plan-sync"))
         try testPlanAutoFill(directory: directory)
         testDayProjection()

@@ -85,7 +85,9 @@ private struct GridDrop: DropDelegate {
 #endif
 
 struct PlannerGrid: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     let plan: DayPlan
+    let completion: PlanCompletion
     let drag: PlanDrag
     let today: Bool
     let initial: Int
@@ -110,7 +112,9 @@ struct PlannerGrid: View {
                                 .onTapGesture { edit(block) }
                                 .planDrag(block, isNew: false, drag: drag, plan: plan)
                                 .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("\(block.title), \(block.time). Edit block")
+                                .accessibilityLabel("\(block.title), \(block.time)")
+                                .accessibilityValue(completion.contains(block) ? "Completed" : "")
+                                .accessibilityHint("Edit block")
                                 .accessibilityAddTraits(.isButton).accessibilityAction { edit(block) }
                                 .offset(x: gutter + CGFloat(place.column) * span, y: CGFloat(block.start) * scale)
                         }
@@ -203,15 +207,21 @@ struct PlannerGrid: View {
     }
 
     private func tile(_ block: PlanBlock, span: CGFloat) -> some View {
-        let color = block.kind.tint
+        let done = completion.contains(block)
+        let gray = contrast == .increased ? TrackerStyle.ink : TrackerStyle.unplannedInk
+        let color = done ? gray : block.kind.tint
         let height = max(22, CGFloat(block.duration) * scale - 3)
         return HStack(spacing: 8) {
             Capsule().fill(color).frame(width: 4).padding(.vertical, 4)
             if span > 165 {
-                Image(systemName: block.kind.symbol).font(.caption.weight(.semibold)).foregroundStyle(color)
+                Image(systemName: done ? "checkmark.circle.fill" : block.kind.symbol)
+                    .font(.caption.weight(.semibold)).foregroundStyle(color)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(block.title).font(.subheadline.weight(.semibold)).lineLimit(height > 66 ? 2 : 1)
+                Text(block.title).font(.subheadline.weight(.semibold))
+                    .strikethrough(done)
+                    .foregroundStyle(done ? gray : Color.primary)
+                    .lineLimit(height > 66 ? 2 : 1)
                 if height > 40 {
                     Text(block.time).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -226,6 +236,6 @@ struct PlannerGrid: View {
         .background(color.opacity(0.12))
         .background(TrackerStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: 9))
-        .help("\(block.title) · \(block.time)")
+        .help(done ? "Completed · \(block.title) · \(block.time)" : "\(block.title) · \(block.time)")
     }
 }

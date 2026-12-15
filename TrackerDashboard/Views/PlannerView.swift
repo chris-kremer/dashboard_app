@@ -159,9 +159,10 @@ struct PlannerView: View {
         @Bindable var navigation = navigation
         let key = Date.trackerDateFormatter.string(from: navigation.planDate)
         let plan = sync.plans.plan(for: key)
+        let completion = PlanCompletion(day: key, snapshot: sync.snapshot, history: sync.projectCatalog.schedule)
         GeometryReader { proxy in
             PlannerBoard(day: $navigation.planDate, reveal: $navigation.planReveal, plan: plan,
-                         tasks: plan.available(sync.snapshot.openTasks, on: key),
+                         completion: completion, tasks: plan.available(sync.snapshot.openTasks, on: key),
                          compact: proxy.size.width < 720)
                 .id(ObjectIdentifier(plan))
                 .task(id: key) { await sync.refreshPlans(including: key) }
@@ -176,6 +177,7 @@ struct PlannerBoard: View {
     @Binding var day: Date
     @Binding var reveal: Int?
     let plan: DayPlan
+    let completion: PlanCompletion
     let tasks: [ScheduleItem]
     let compact: Bool
     @State private var showBlocks = false
@@ -340,7 +342,7 @@ struct PlannerBoard: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             Divider()
-            PlannerGrid(plan: plan, drag: drag, today: today, initial: plan.blocks.first?.start ?? start,
+            PlannerGrid(plan: plan, completion: completion, drag: drag, today: today, initial: plan.blocks.first?.start ?? start,
                         reveal: $reveal, edit: { editing = $0 })
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

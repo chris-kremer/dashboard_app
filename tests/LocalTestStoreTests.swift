@@ -51,10 +51,12 @@ final class SavedTaskOfflineRefresh: URLProtocol {
 final class SleepTransport: URLProtocol {
     static var replies: [Result<Data, URLError>] = []
     static var calls: [String] = []
+    static var planQueries: [String] = []
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         Self.calls.append((request.httpMethod ?? "") + " " + request.url!.path)
+        if request.url?.path == "/plans" { Self.planQueries.append(request.url?.query ?? "") }
         guard !Self.replies.isEmpty else { fatalError("Unexpected sleep network call") }
         switch Self.replies.removeFirst() {
         case .failure(let error):
@@ -508,6 +510,11 @@ struct LocalTestStoreTests {
 
     @MainActor
     static func testPlanSync(directory: URL) async throws {
+        defer {
+            SleepTransport.calls = []
+            SleepTransport.planQueries = []
+            SleepTransport.replies = []
+        }
         let suite = "plan-sync-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -551,11 +558,63 @@ struct LocalTestStoreTests {
         check(SleepTransport.calls == ["PUT /plans/"+day, "GET /plans", "PUT /plans/"+day, "GET /plans", "GET /plans", "GET /plans"],
               "Only the originating device uploaded")
         SleepTransport.calls = []
+        check(other.verifiedAt != nil && other.verificationIssue == nil, "A matching response verifies the saved day")
+        check(controller(phoneCache).plans.plan(for: day).verifiedAt == nil, "Cached plans need a fresh check")
+
+        let missing: Result<Data, URLError> = .success(Data(#"{"plans":[]}"#.utf8))
+        let fresh = controller(SharedCache(directory: directory.appendingPathComponent("fresh")))
+        SleepTransport.planQueries = []
+        SleepTransport.replies = [missing, try index(first)]
+        await fresh.refreshPlans(including: day)
+        let recovered = fresh.plans.plan(for: day)
+        check(SleepTransport.planQueries == ["from=" + day, "date=" + day] && recovered.blocks == [block]
+              && recovered.verifiedAt != nil, "An empty index falls back to a direct read of today's plan")
+        SleepTransport.replies = [missing, missing]
+        await fresh.refreshPlans(including: day)
+        check(recovered.verifiedAt == nil && recovered.verificationIssue != nil && recovered.saved == [block],
+              "Omitting a known date never silently clears or verifies the saved copy")
         let moved = block.moved(to: 690)
+        let newer = PlanRecord(date: day, revision: 2, blocks: [moved])
+        SleepTransport.replies = [try index(newer)]
+        await fresh.refreshPlans(including: day)
+        check(recovered.blocks == [moved] && recovered.verificationIssue == nil && recovered.verifiedAt != nil,
+              "A new version replaces the old grid and clears the warning")
+        SleepTransport.replies = [try index(first), try index(newer)]
+        await fresh.refreshPlans(including: day)
+        check(SleepTransport.replies.isEmpty && recovered.blocks == [moved] && recovered.verifiedAt != nil,
+              "A stale index is checked against the direct endpoint")
+        let full = PlanRecord(date: day, revision: 3, blocks: (0..<19).map { index in
+            var item = block.moved(to: 360 + index * 30)
+            item.id = UUID()
+            item.sourceKey = "task-" + String(index)
+            return item
+        })
+        SleepTransport.replies = [.success(Data(#"{"plans":[{}]}"#.utf8)), try index(full)]
+        await fresh.refreshPlans(including: day)
+        check(recovered.blocks == full.blocks && fresh.planSyncError != nil,
+              "An invalid batch cannot prevent the phone from loading a valid 19-block day")
+        SleepTransport.replies = [try index(full)]
+        await fresh.refreshPlans(including: day)
+        check(recovered.verifiedAt != nil && fresh.planSyncError == nil, "A clean retry clears the batch warning")
+        let divergent = PlanRecord(date: day, revision: 3, blocks: [block])
+        SleepTransport.replies = [try index(divergent)]
+        await fresh.refreshPlans(including: day)
+        check(recovered.conflict == divergent && recovered.verifiedAt == nil && recovered.blocks == full.blocks,
+              "Same version with different blocks requires a choice")
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now)!
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: now)!
+        check(phone.plans.dateAfterWake(selected: now, previous: now, now: tomorrow) == tomorrow,
+              "The phone follows today after a night asleep")
+        check(phone.plans.dateAfterWake(selected: yesterday, previous: now, now: tomorrow) == yesterday,
+              "Waking does not move an intentional historical selection")
         other.put(moved)
+        check(phone.plans.dateAfterWake(selected: now, previous: now, now: tomorrow) == now,
+              "Waking keeps the day of a draft on screen")
         let deletion = PlanRecord(date: day, revision: 2, blocks: [])
         try other.receive(deletion)
-        check(other.conflict == deletion && other.blocks == [moved], "Remote clear preserves a competing draft")
+        check(other.conflict == deletion && other.blocks == [moved] && other.saved.isEmpty
+              && controller(phoneCache).plans.plan(for: day).saved.isEmpty,
+              "A remote clear updates saved suggestions while preserving a competing draft")
         try other.resolve(useRemote: false)
         check(other.pending && other.saved == [moved] && other.revision == 2, "Keep mine rebases the edit")
         let sent = phone.plans.pendingWrites[0]

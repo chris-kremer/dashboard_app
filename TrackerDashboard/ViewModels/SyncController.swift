@@ -73,31 +73,65 @@ final class SyncController {
     }
 
     private(set) var planSyncError: String?
-    @ObservationIgnored private var syncingPlans: Task<Void, Never>?
+    private var syncingPlans: Task<Void, Never>?
+    var checkingPlans: Bool { syncingPlans != nil }
     @ObservationIgnored private var requestedPlanDay: String?
+
+    @ObservationIgnored private var requestedExactDays = Set<String>()
 
     func refreshPlans(including day: String? = nil) async {
         guard let backend = plans.backend, !settings.usesLocalTestData, backend == settings.apiBaseURL else { return }
         let today = Date.trackerDateFormatter.string(from: Date())
+        if let day { requestedExactDays.insert(day) }
         requestedPlanDay = min(requestedPlanDay ?? today, day ?? today)
         if let syncingPlans { return await syncingPlans.value }
         let work = Task {
             defer { syncingPlans = nil }
             while let from = requestedPlanDay {
                 requestedPlanDay = nil
-                await exchangePlans(book: plans, from: from)
+                let exactDays = requestedExactDays
+                requestedExactDays.removeAll()
+                await exchangePlans(book: plans, from: from, exactDays: exactDays)
             }
         }
         syncingPlans = work
         await work.value
     }
 
-    private func exchangePlans(book: DayPlanBook, from: String) async {
+    /// Task timers and completion live in the schedule. They may change on
+    /// another device even when the version of the saved grid stays the same.
+    func checkPlanner(day: String, force: Bool = false, now: Date = Date()) async {
+        let book = plans
+        guard book.backend != nil, !settings.usesLocalTestData else { return }
+        let generation = refreshGeneration
+        _ = book.plan(for: day)
+        await refreshPlans(including: day)
+        guard plans === book, generation == refreshGeneration, !isRefreshing, !Task.isCancelled,
+              syncState.pendingOperations.isEmpty else { return }
+        let last = max(lastRefreshAttempt ?? .distantPast, syncState.lastSuccessfulSync ?? .distantPast)
+        if force || now.timeIntervalSince(last) >= 60 {
+            await refresh(includePlans: false)
+        }
+    }
+
+    private func planFailure(_ error: Error) -> String {
+        if case APIError.httpStatus(let status, _) = error {
+            if status == 401 { return "Check the Tracker connection in Settings (HTTP 401)." }
+            return "Plan sync failed (HTTP \(status)). Saved changes will retry."
+        }
+        if let error = error as? URLError {
+            if error.code == .timedOut { return "Plan sync timed out. Saved changes will retry." }
+            return "Can’t reach the plan server. Saved changes will retry."
+        }
+        return "Couldn’t verify saved plans. Your local copy is intact."
+    }
+
+    private func exchangePlans(book: DayPlanBook, from: String, exactDays: Set<String>) async {
         guard let backend = book.backend, backend == settings.apiBaseURL else { return }
         var updated = false
         var receivedToday = false
         let today = Date.trackerDateFormatter.string(from: Date())
-        var failed = false
+        var failure: String?
         var firstDay = from
         guard book.savedPlans(from: from) != nil else {
             planSyncError = "Couldn’t read saved plans."
@@ -117,38 +151,64 @@ final class SyncController {
                 // Pick up the competing revision below before offering a choice.
                 continue
             } catch {
-                failed = true
+                failure = planFailure(error)
                 if error is URLError { break }
             }
         }
         guard plans === book else { return }
+        var incoming: [PlanRecord] = []
+        var indexLoaded = false
         do {
-            let incoming = try await apiClient.fetchDayPlans(from: firstDay, backend: backend)
-            guard plans === book else { return }
+            incoming = try await apiClient.fetchDayPlans(from: firstDay, backend: backend)
+            indexLoaded = true
+        } catch { failure = planFailure(error) }
+        guard plans === book else { return }
+        // An omitted day is not a deletion. Confirm missing or stale entries
+        // through the single-day endpoint, also used by the widget.
+        for day in exactDays {
+            let local = book.plan(for: day)
+            if let record = incoming.first(where: { $0.date == day }), record.revision >= local.revision { continue }
+            do {
+                let single = try await apiClient.fetchDayPlans(from: day, backend: backend, todayOnly: true)
+                guard plans === book else { return }
+                incoming.removeAll { $0.date == day }
+                incoming.append(contentsOf: single)
+            } catch { failure = planFailure(error) }
+        }
+        guard plans === book else { return }
+        if indexLoaded || !incoming.isEmpty {
             for record in incoming {
                 do {
                     if try book.plan(for: record.date).receive(record) {
                         updated = true
                         if record.date == today { receivedToday = true }
                     }
-                } catch { failed = true }
+                } catch { failure = planFailure(error) }
             }
-        } catch { failed = true }
+            if indexLoaded { book.verifyIndex(incoming, from: firstDay) }
+        }
         guard plans === book else { return }
-        planSyncError = failed ? "Plan sync unavailable. Saved changes will retry." : nil
+        planSyncError = failure
         if updated {
             refreshPlanSuggestions()
             planReminders?.refresh(self)
             // A Mac may have created or completed the planned tasks since
             // this device's last snapshot. Refresh their availability too.
             if receivedToday, planReminders != nil, !isRefreshing, syncState.pendingOperations.isEmpty {
-                Task { await refreshIfNeeded(force: true) }
+                let generation = refreshGeneration
+                Task {
+                    guard plans === book, generation == refreshGeneration, !isRefreshing,
+                          syncState.pendingOperations.isEmpty else { return }
+                    await refresh(includePlans: false)
+                }
             }
         }
     }
 
-    func refresh(date: String = Date.trackerDateFormatter.string(from: Date())) async {
-        if planReminders != nil { Task { await refreshPlans() } }
+    func refresh(date: String = Date.trackerDateFormatter.string(from: Date()), includePlans: Bool = true) async {
+        // Start both reads immediately. A background refresh must not report
+        // completion to iOS while the plan transfer is still in flight.
+        let planWork = includePlans && planReminders != nil ? Task { await refreshPlans() } : nil
         refreshGeneration += 1
         lastRefreshAttempt = Date()
         let generation = refreshGeneration
@@ -188,6 +248,7 @@ final class SyncController {
             try? cache.saveSyncState(syncState)
             await refreshHealthSleep(for: date)
         }
+        await planWork?.value
     }
 
     var automaticRefreshInterval: TimeInterval {

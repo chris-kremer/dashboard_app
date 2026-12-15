@@ -201,6 +201,13 @@ struct PlannerGrid: View {
                     reveal = nil
                 }
             }
+            .onChange(of: plan.saved.isEmpty) { wasEmpty, isEmpty in
+                // A download can arrive after this scroll view was positioned
+                // on an empty day. Bring the incoming plan into view once.
+                guard wasEmpty, !isEmpty, !plan.pending, !plan.changed, reveal == nil,
+                      let first = plan.saved.first else { return }
+                reader.scrollTo(first.start / 60, anchor: .top)
+            }
             .onChange(of: reveal) { _, target in
                 guard let target else { return }
                 withAnimation { reader.scrollTo(target / 60, anchor: .top) }

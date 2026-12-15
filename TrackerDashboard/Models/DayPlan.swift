@@ -202,6 +202,35 @@ final class DayPlan {
     private(set) var revision = 0
     private(set) var pending = false
     private(set) var conflict: PlanRecord?
+    // A cached revision proves a previous save, not what the server holds now.
+    private(set) var verifiedAt: Date?
+    private(set) var verificationIssue: String?
+
+    func verify(_ remote: PlanRecord?, at now: Date = Date()) {
+        verifiedAt = nil
+        verificationIssue = nil
+        guard !loadFailed, !pending, conflict == nil else { return }
+        guard let remote else {
+            if revision == 0 && saved.isEmpty { verifiedAt = now }
+            else { verificationIssue = "The server didn’t return this saved day. Your local copy is intact." }
+            return
+        }
+        guard remote.revision == revision, remote.blocks.sorted(by: PlanBlock.ordered) == saved else {
+            verificationIssue = "The server returned a different version. Your local copy is intact."
+            return
+        }
+        verifiedAt = now
+    }
+
+    var verificationLabel: String {
+        if let verificationIssue { return verificationIssue }
+        if conflict != nil { return "Choose a version in Planner" }
+        if pending { return "Saved locally · Sync pending" }
+        guard let verifiedAt else { return "Waiting for server check" }
+        let time = verifiedAt.formatted(date: .omitted, time: .standard)
+        if revision == 0 { return "No saved plan · Checked at \(time)" }
+        return "\(saved.count) blocks · Version \(revision) · Checked at \(time)"
+    }
 
     private let file: URL?
     private(set) var saved: [PlanBlock] = []
@@ -303,6 +332,8 @@ final class DayPlan {
         self.pending = pending
         saved = next
         conflict = nil
+        verifiedAt = nil
+        verificationIssue = nil
     }
 
     func save() throws {
@@ -321,17 +352,29 @@ final class DayPlan {
     @discardableResult
     func receive(_ record: PlanRecord) throws -> Bool {
         guard record.valid else { throw APIError.invalidResponse }
-        guard !loadFailed, record.revision > revision else { return false }
-        if record.blocks == saved {
+        guard !loadFailed, record.revision >= revision else { return false }
+        let incoming = record.blocks.sorted(by: PlanBlock.ordered)
+        if record.revision == revision {
+            // A pending local save is expected to differ from its base.
+            if !pending && incoming != saved { conflict = record }
+            return false
+        }
+        if incoming == saved {
             // Covers a lost response after a successful write.
             try persist(saved, revision: record.revision, pending: false)
-        } else if pending || changed {
+        } else if pending {
             conflict = record
             return false
         } else {
-            try persist(record.blocks.sorted(by: PlanBlock.ordered), revision: record.revision, pending: false)
-            blocks = saved
-            undoStack.removeAll()
+            // Keep the edit on screen, but let Today, widgets and alerts use
+            // the newly saved version while the user decides about the draft.
+            let keepDraft = changed && blocks != incoming
+            try persist(incoming, revision: record.revision, pending: false)
+            if keepDraft { conflict = record }
+            else {
+                blocks = saved
+                undoStack.removeAll()
+            }
         }
         return true
     }
@@ -356,6 +399,26 @@ final class DayPlanBook {
             guard plan.pending, !plan.loadFailed, plan.conflict == nil else { return nil }
             return PlanRecord(date: day, revision: plan.revision, blocks: plan.saved)
         }.sorted { $0.date < $1.date }
+    }
+
+    /// Reconcile even the dates absent from a successful index response.
+    func verifyIndex(_ records: [PlanRecord], from firstDay: String, now: Date = Date()) {
+        let remote = Dictionary(records.map { ($0.date, $0) }, uniquingKeysWith: { _, latest in latest })
+        _ = plan(for: firstDay)
+        for (day, local) in plans where day >= firstDay {
+            local.verify(remote[day], at: now)
+        }
+    }
+
+    /// Keep a deliberate selection or draft. A window that followed today
+    /// should follow it across midnight, including after a suspended night.
+    func dateAfterWake(selected: Date, previous: Date, now: Date) -> Date {
+        let calendar = Calendar.current
+        guard !calendar.isDate(previous, inSameDayAs: now),
+              calendar.isDate(selected, inSameDayAs: previous) else { return selected }
+        let old = plan(for: Date.trackerDateFormatter.string(from: selected))
+        guard !old.changed, old.conflict == nil else { return selected }
+        return now
     }
 
     /// Only a saved, nonempty plan changes today's task list. Match rollover

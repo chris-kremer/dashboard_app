@@ -30,6 +30,12 @@ struct PlanAlertSettings: View {
     @AppStorage(PlanReminders.preference) private var enabled = true
 
     var body: some View {
+        let day = Date.trackerDateFormatter.string(from: Date())
+        let plan = sync.plans.plan(for: day)
+        LabeledContent("Today’s plan", value: sync.planSyncError ?? plan.verificationLabel)
+        Button(sync.checkingPlans ? "Checking plans…" : "Sync plans and tasks now") {
+            Task { await sync.checkPlanner(day: day, force: true) }
+        }.disabled(sync.checkingPlans)
         Toggle("Notify me when planned tasks start", isOn: $enabled)
             .onChange(of: enabled) { _, _ in PlanReminders.shared.refresh(sync) }
         Text("Saved plans sync across connected devices. Tap an alert to open the plan. This switch applies to this device.")
@@ -45,6 +51,17 @@ struct DailyPlanningPrompt: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(SyncController.self) private var sync
     @State private var visibleDay: String?
+    @State private var lastActive = Date()
+
+    private func followToday() {
+        let now = Date()
+        let date = sync.plans.dateAfterWake(selected: navigation.planDate, previous: lastActive, now: now)
+        lastActive = now
+        if date != navigation.planDate {
+            navigation.planDate = date
+            navigation.planReveal = nil
+        }
+    }
 
     private func openReminder() {
         guard phase == .active, let target = PlanReminders.shared.destination else { return }
@@ -76,6 +93,7 @@ struct DailyPlanningPrompt: View {
             // Let the Mac restore its sidebar selection before deciding what to show.
             await Task.yield()
             guard !Task.isCancelled else { return }
+            followToday()
             PlanReminders.shared.refresh(sync)
             openReminder()
             let now = Date()
@@ -88,15 +106,25 @@ struct DailyPlanningPrompt: View {
         .task(id: phase) {
             guard phase == .active else { return }
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                await sync.refreshPlans()
+                let viewingPlan = navigation.selectedSection == .planner || navigation.selectedSection == .today
+                do { try await Task.sleep(for: .seconds(viewingPlan ? 20 : 60)) } catch { return }
+                if navigation.selectedSection == .planner {
+                    await sync.checkPlanner(day: Date.trackerDateFormatter.string(from: navigation.planDate))
+                } else {
+                    await sync.refreshPlans()
+                }
                 if PlanReminders.shared.warning != nil { PlanReminders.shared.refresh(sync) }
             }
         }
         .onChange(of: PlanReminders.shared.destination) { _, _ in openReminder() }
         .onChange(of: navigation.selectedSection) { _, _ in visibleDay = nil }
         .onChange(of: ObjectIdentifier(sync.plans)) { _, _ in visibleDay = nil }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in visibleDay = nil }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            visibleDay = nil
+            guard phase == .active else { return }
+            followToday()
+            Task { await sync.checkPlanner(day: Date.trackerDateFormatter.string(from: Date()), force: true) }
+        }
     }
 }
 
@@ -167,7 +195,7 @@ struct PlannerView: View {
                              taskState: state, tasks: plan.available(sync.snapshot.openTasks, on: key),
                              compact: proxy.size.width < 720)
                     .id(ObjectIdentifier(plan))
-                    .task(id: key) { await sync.refreshPlans(including: key) }
+                    .task(id: key) { await sync.checkPlanner(day: key) }
             }
         }
         .background(TrackerStyle.background)
@@ -209,10 +237,10 @@ struct PlannerBoard: View {
                         Button("Save mine (\(plan.blocks.count))") { resolve(useRemote: false) }
                     }
                 }.font(.caption)
-            } else if let error = sync.planSyncError {
+            } else if let error = sync.planSyncError ?? plan.verificationIssue {
                 HStack {
                     Label(error, systemImage: "icloud.slash")
-                    Button("Retry") { Task { await sync.refreshPlans(including: Date.trackerDateFormatter.string(from: day)) } }
+                    Button("Retry") { syncNow() }.disabled(sync.checkingPlans)
                 }.font(.caption)
             }
             if !plan.loadFailed {
@@ -307,6 +335,11 @@ struct PlannerBoard: View {
         }.buttonStyle(.plain)
     }
 
+    private func syncNow() {
+        let key = Date.trackerDateFormatter.string(from: day)
+        Task { await sync.checkPlanner(day: key, force: true) }
+    }
+
     private var grid: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -319,13 +352,32 @@ struct PlannerBoard: View {
                     Text("Draft").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 } else if plan.pending && sync.plans.backend != nil {
                     Label("Pending", systemImage: "icloud.and.arrow.up").font(.caption).foregroundStyle(.secondary)
-                } else if !plan.saved.isEmpty || plan.revision > 0 {
-                    Label(sync.plans.backend == nil ? "Saved" : "Synced", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(TrackerStyle.accent)
+                } else if sync.plans.backend != nil {
+                    let verified = plan.revision > 0 && plan.verifiedAt != nil && sync.planSyncError == nil && plan.conflict == nil
+                    Button(action: syncNow) {
+                        Label(verified ? "Synced" : "Check", systemImage: verified ? "checkmark.circle.fill" : "arrow.clockwise")
+                            .font(.caption).lineLimit(1)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(TrackerStyle.accent).disabled(sync.checkingPlans)
+                    .help(sync.planSyncError ?? plan.verificationLabel)
+                    .accessibilityValue(plan.verificationLabel)
+                    .accessibilityHint("Sync plans and tasks now")
+                } else if !plan.saved.isEmpty {
+                    Label("Saved", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(TrackerStyle.accent)
                 }
                 Button { plan.undo() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 30, height: 34) }
                     .buttonStyle(.plain).disabled(!plan.canUndo).accessibilityLabel("Undo change").help("Undo change")
                 Menu {
+                    if sync.plans.backend != nil {
+                        Text(sync.planSyncError ?? plan.verificationLabel)
+                        Button("Sync plans and tasks now", systemImage: "arrow.clockwise", action: syncNow)
+                            .disabled(sync.checkingPlans)
+                        Divider()
+                    }
                     Button("Add time block", systemImage: "plus") { add(.preset(.custom)) }
+                    if let first = plan.blocks.first {
+                        Button("Jump to first block", systemImage: "arrow.up.to.line") { reveal = first.start }
+                    }
                     if !plan.saved.isEmpty {
                         Button("Show saved plan in Timeline", systemImage: "calendar.day.timeline.left") {
                             navigation.timelinePlanDate = day

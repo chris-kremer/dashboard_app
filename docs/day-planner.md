@@ -15,9 +15,11 @@ Choose **Planner** in the Mac sidebar (⌘6) or iPhone dock. Use the date picker
 
 Open the updated app once on each device. If Settings shows **Private test dataset**, choose **Connect to backend** and use your Tracker server and token. Test plans stay local. Existing connected installs automatically sync previously saved plans, including titles and times copied from Calendar. No Calendar access is needed on the receiving device.
 
-**Pending** means the device has saved the plan locally. **Synced** means the backend has accepted it. If offline, reopen Tracker when connected or use **Retry**. Saving an empty plan clears that day on both devices. If two versions have changed, Planner lets you choose **Use synced** to replace your local version or **Save mine** to publish your current grid. The choice applies to that day only.
+**Draft** marks edits that stay on this device until you save. **Pending** means the device saved a copy locally and is waiting to upload it. **Synced** means the last server check matched the saved version and all its blocks. To compare devices, open **Settings → Day planner** on each one. **Sync plans and tasks now** checks today’s plan and refreshes task status. Compare the block count and version. The check times can differ. The Planner options menu offers the same check for the date on screen.
 
-Tracker checks for plan changes on launch, on refresh and every minute while active. It also asks iOS to refresh in the background. iOS controls when background and widget updates run. Open the app for a fresh check.
+If a day is missing from the list or the list is behind, Planner asks the server for that date directly. A missing entry cannot erase your saved copy. Saving an empty plan explicitly clears that day on both devices. When edits conflict, **Use synced** takes the server version and **Save mine** publishes your grid. While a draft is open, Today, widgets and alerts follow the latest saved plan.
+
+Tracker checks on launch, on refresh and periodically while active, about every 20 seconds in Planner and Today. When the app wakes on a new day, Planner follows today unless you selected another date or have a draft or conflict open. iOS controls background and widget updates. If offline, reopen Tracker when connected or use **Retry**.
 
 **Running** shows actual timers above today’s grid, including tasks you start outside the plan. Tap a timer to jump to the task’s planned time, or to open Today for an unplanned task. If several tasks are running, scroll the timer row sideways. Active blocks are solid green with a play icon. A task in the tray gets a green outline. Pausing the task removes the highlight.
 

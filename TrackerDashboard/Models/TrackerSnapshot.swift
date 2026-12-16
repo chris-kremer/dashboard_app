@@ -14,6 +14,7 @@ struct TrackerSnapshot: Codable, Equatable {
     var healthSleep: HealthSleepEntry?
     var healthSleepError: String?
     var freeTime: [FreeTimeEntry]?
+    var completedEarlyKeys: [String]? = nil
 
     static var empty: TrackerSnapshot {
         TrackerSnapshot(

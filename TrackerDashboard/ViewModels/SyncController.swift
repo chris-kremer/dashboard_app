@@ -18,7 +18,8 @@ final class SyncController {
     private let planReminders: PlanReminders?
     var snapshot: TrackerSnapshot {
         didSet {
-            if oldValue.date != snapshot.date || oldValue.schedule != snapshot.schedule || oldValue.openTasks != snapshot.openTasks {
+            if oldValue.date != snapshot.date || oldValue.schedule != snapshot.schedule || oldValue.openTasks != snapshot.openTasks ||
+                oldValue.completedEarlyKeys != snapshot.completedEarlyKeys {
                 planReminders?.refresh(self)
             }
         }
@@ -659,7 +660,26 @@ final class SyncController {
             await saveReading(task, action: .endSession(source: source))
             return
         }
-        let stopTime = Date.trackerTimeFormatter.string(from: Date())
+        let stopTime = task.stop ?? Date.trackerTimeFormatter.string(from: Date())
+        if task.originalScheduleDate != nil {
+            // Only hide the original plan after the server confirms both writes.
+            let connection = connectionGeneration
+            do {
+                let saved = try await apiClient.completeTask(rowNumber: task.rowNumber, source: source, stop: stopTime)
+                guard connection == connectionGeneration else { return }
+                try cache.upsertTask(saved)
+                snapshot = cache.loadSnapshot() ?? snapshot
+                sessionStarts[task.id] = nil
+                reloadWidgets()
+                await refreshProjects()
+                postSaveConfirmation("Task completed early", completed: true)
+            } catch {
+                guard connection == connectionGeneration else { return }
+                await refresh()
+                projectError = "Couldn’t confirm completion. Refresh to check it. " + error.localizedDescription
+            }
+            return
+        }
         var optimistic = task
         optimistic.status = .done
         optimistic.stop = stopTime
@@ -668,15 +688,6 @@ final class SyncController {
         reloadWidgets()
 
         await perform(kind: .completeTask, request: CompleteTaskRequest(source: source, stop: stopTime)) {
-            _ = try await apiClient.updateTask(rowNumber: task.rowNumber, patch: TaskPatchRequest(
-                priority: nil,
-                estimateMinutes: nil,
-                comment: nil,
-                delay: nil,
-                start: nil,
-                stop: stopTime,
-                status: nil
-            ))
             let item = try await apiClient.completeTask(rowNumber: task.rowNumber, source: source, stop: stopTime)
             try cache.upsertTask(item)
             snapshot = cache.loadSnapshot() ?? snapshot
@@ -686,8 +697,43 @@ final class SyncController {
         }
     }
 
+    private(set) var startingEarly: Set<Int> = []
+
+    private func startEarly(_ task: ScheduleItem, at began: Date) async {
+        guard startingEarly.insert(task.rowNumber).inserted else { return }
+        defer { startingEarly.remove(task.rowNumber) }
+        let connection = connectionGeneration
+        do {
+            let item = try await apiClient.workAhead(task, at: began)
+            guard connection == connectionGeneration else { return }
+            if task.date == item.date {
+                var old = task
+                old.status = .logged
+                try cache.upsertTask(old)
+            }
+            if snapshot.date == item.date {
+                try cache.upsertTask(item)
+                snapshot = cache.loadSnapshot() ?? snapshot
+                if item.start == Date.trackerTimeFormatter.string(from: began) { sessionStarts[item.id] = began }
+                reloadWidgets()
+                await refreshProjects()
+            } else {
+                await refresh()
+            }
+            postSaveConfirmation("Focus timer started")
+        } catch {
+            guard connection == connectionGeneration else { return }
+            await refreshProjects()
+            projectError = "Couldn’t confirm the timer. Refresh to check it. " + error.localizedDescription
+        }
+    }
+
     func startTask(_ task: ScheduleItem) async {
         let began = Date()
+        if task.date > Date.trackerDateFormatter.string(from: began) || task.originalScheduleDate != nil {
+            await startEarly(task, at: began)
+            return
+        }
         sessionStarts[task.id] = began
         if task.start != nil && task.stop != nil {
             await continueTaskFromLoggedInterval(task, began: began)

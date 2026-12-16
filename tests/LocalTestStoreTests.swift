@@ -1600,6 +1600,51 @@ struct LocalTestStoreTests {
             "A task created for today appears immediately alongside existing tasks")
         check(!reminderDates.isEmpty && reminderDates.allSatisfy { $0 == date }, "Save refreshes never schedule reminders against tomorrow's snapshot")
 
+        let planned = controller.projectCatalog.activeTasks(projectId: project.id, on: date)[0]
+        let sameTitle = try await api.createTask(CreateTaskRequest(date: tomorrow, task: planned.task, category: "Work"))
+        let midnight = Date.trackerDateFormatter.date(from: date)!
+        func time(_ hour: Int, _ minute: Int) -> Date {
+            Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: midnight)!
+        }
+        let first = try await api.workAhead(planned, at: time(8, 0))
+        let retry = try await api.workAhead(planned, at: time(8, 5))
+        check(first == retry && first.date == date && first.originalScheduleDate == tomorrow &&
+              first.taskId == planned.taskId && first.start == "08:00", "Two devices start one timed interval")
+        let paused = try await api.updateTask(rowNumber: first.rowNumber, patch: TaskPatchRequest(stop: "08:10", status: .inProgress))
+        let partial = try await api.fetchSnapshot(date: tomorrow)
+        check(partial.todayOpenTasks.contains(planned), "Pausing keeps the original scheduled task")
+        let resumed = try await api.workAhead(paused, at: time(9, 0))
+        let stopped = try await api.updateTask(rowNumber: resumed.rowNumber, patch: TaskPatchRequest(stop: "09:15", status: .inProgress))
+        let beforeFinish = try await api.fetchSnapshot(date: date)
+        try cache.saveSnapshot(beforeFinish)
+        controller.snapshot = beforeFinish
+        await controller.completeTask(stopped)
+        let retryDone = try await api.completeTask(rowNumber: resumed.rowNumber, source: "widget", stop: "10:00")
+        let worked = try await api.fetchSnapshot(date: date)
+        let later = try await api.fetchSnapshot(date: tomorrow)
+        let history = try await api.fetchProjects()
+        check(retryDone.stop == "09:15" && retryDone.originalScheduleDate == tomorrow &&
+              worked.productiveMinutes(now: time(12, 0)) == 25 && worked.finishedTaskCount == 1,
+              "Early work counts once and excludes breaks, including completion retries")
+        check(!later.schedule.contains { $0.taskId == planned.taskId } && later.todayOpenTasks.contains(sameTitle) &&
+              later.finishedTaskCount == 0 && !controller.snapshot.openTasks.contains { $0.taskId == planned.taskId },
+              "No future work or completion credit, even in widget cache, and a same-title task stays independent")
+        check(history.isComplete(project.id, on: tomorrow) && history.loggedMinutes(projectId: project.id, now: time(12, 0)) == 25,
+              "Project history and completion survive the scheduled day")
+        let block = PlanBlock(kind: .task, title: planned.task, start: 540, duration: 30, sourceKey: planned.logicalTaskKey)
+        let state = PlanTaskState(day: tomorrow, snapshot: later, history: history.schedule)
+        check(state.isCompleted(block) && PlanReminder.upcoming([tomorrow: [block]], rows: later.coverageSchedule,
+              now: Date.trackerDateFormatter.date(from: tomorrow)!, completedEarlyKeys: later.completedEarlyKeys ?? []).isEmpty,
+              "Saved plan stays intact and does not prompt again")
+        let coverage = CoverageGapAnalyzer(date: tomorrow, schedule: later.coverageSchedule, freeTime: [],
+                                           healthSleep: nil, manualSleep: nil, now: time(12, 0))
+        let projected = DayProjection(coverage: coverage, sleepScore: nil, completedEarlyKeys: later.completedEarlyKeys ?? [])
+        check(projected.project([block]).minutes == 0, "A saved future block cannot project duplicate time")
+        await controller.startTask(sameTitle)
+        check(controller.snapshot.todayOpenTasks.contains { $0.taskId == sameTitle.taskId && $0.start != nil } &&
+              controller.snapshot.food == today.food && controller.snapshot.sleep == today.sleep,
+              "Starting in Projects keeps today's other logs visible")
+
         let offlineConfiguration = URLSessionConfiguration.ephemeral
         offlineConfiguration.protocolClasses = [SavedTaskOfflineRefresh.self]
         let offlineSession = URLSession(configuration: offlineConfiguration)

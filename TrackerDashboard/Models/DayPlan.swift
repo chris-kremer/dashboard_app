@@ -148,7 +148,7 @@ struct PlanTaskState {
         if day != snapshot.date {
             for row in history where row.date == day { include(row) }
         }
-        var done = Set<String>()
+        var done = Set(snapshot.completedEarlyKeys ?? [])
         for (key, row) in latest where row.status == .done {
             done.insert(key)
             // A task can receive a stable ID after it was placed in Planner.

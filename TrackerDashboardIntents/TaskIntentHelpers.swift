@@ -12,7 +12,16 @@ enum TaskIntentHelpers {
 
     static func complete(rowId: String, source: String) async throws {
         guard var task = task(rowId: rowId) else { return }
-        let stopTime = Date.trackerTimeFormatter.string(from: Date())
+        let stopTime = task.stop ?? Date.trackerTimeFormatter.string(from: Date())
+        if task.originalScheduleDate != nil {
+            let updated = try await TrackerAPIClient.shared.completeTask(rowNumber: task.rowNumber, source: source, stop: stopTime)
+            try SharedCache.shared.upsertTask(updated)
+            WidgetCenter.shared.reloadAllTimelines()
+#if os(iOS)
+            await TaskLiveActivityCoordinator.shared.syncFromCache()
+#endif
+            return
+        }
         task.status = .done
         task.stop = stopTime
         try SharedCache.shared.upsertTask(task)
@@ -22,15 +31,6 @@ enum TaskIntentHelpers {
 #endif
 
         do {
-            _ = try await TrackerAPIClient.shared.updateTask(rowNumber: task.rowNumber, patch: TaskPatchRequest(
-                priority: nil,
-                estimateMinutes: nil,
-                comment: nil,
-                delay: nil,
-                start: nil,
-                stop: stopTime,
-                status: nil
-            ))
             let updated = try await TrackerAPIClient.shared.completeTask(rowNumber: task.rowNumber, source: source, stop: stopTime)
             try SharedCache.shared.upsertTask(updated)
             WidgetCenter.shared.reloadAllTimelines()
@@ -82,6 +82,18 @@ enum TaskIntentHelpers {
     }
 
     static func continueTaskFromLoggedInterval(_ task: ScheduleItem) async throws {
+        if task.originalScheduleDate != nil {
+            let session = try await TrackerAPIClient.shared.workAhead(task, at: Date())
+            var archived = task
+            archived.status = .logged
+            try SharedCache.shared.upsertTask(archived)
+            try SharedCache.shared.upsertTask(session)
+            WidgetCenter.shared.reloadAllTimelines()
+#if os(iOS)
+            await TaskLiveActivityCoordinator.shared.syncFromCache()
+#endif
+            return
+        }
         let startTime = Date.trackerTimeFormatter.string(from: Date())
         let createRequest = CreateTaskRequest(
             date: task.date,

@@ -90,6 +90,16 @@ actor TrackerAPIClient {
         try await sendJSON(patch, method: "PATCH", path: "tasks/\(rowNumber)", responseType: ScheduleItem.self)
     }
 
+    func workAhead(_ row: ScheduleItem, at now: Date) async throws -> ScheduleItem {
+        let input = WorkAheadRequest(row, at: now)
+        let result = try await sendJSON(input, method: "POST", path: "tasks/\(row.rowNumber)/work-ahead",
+                                        responseType: ScheduleItem.self)
+        guard result.date == input.today, result.status == .inProgress, result.start != nil, result.stop == nil,
+              result.originalScheduleDate == (row.originalScheduleDate ?? row.date),
+              result.taskId != nil, row.taskId == nil || result.taskId == row.taskId else { throw APIError.invalidResponse }
+        return result
+    }
+
     func completeTask(rowNumber: Int, source: String, stop: String? = nil) async throws -> ScheduleItem {
         try await sendJSON(CompleteTaskRequest(source: source, stop: stop), method: "POST", path: "tasks/\(rowNumber)/complete", responseType: ScheduleItem.self)
     }

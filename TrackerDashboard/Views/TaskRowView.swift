@@ -80,6 +80,7 @@ struct TaskRowView: View {
 
     private func metadata(now: Date) -> String {
         var parts: [String] = []
+        if let scheduled = task.originalScheduleDate { parts.append("Scheduled \(scheduled)") }
         if let planLabel { parts.append(planLabel) }
         if let rank { parts.append("#\(rank)") }
         if let priority = task.priority { parts.append("P\(priority)") }

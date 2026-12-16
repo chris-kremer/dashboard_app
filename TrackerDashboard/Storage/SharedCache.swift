@@ -69,6 +69,11 @@ final class SharedCache {
         snapshot.schedule.removeAll { $0.rowNumber == task.rowNumber }
         if task.date == snapshot.date { snapshot.schedule.append(task) }
         snapshot.openTasks.removeAll { $0.rowNumber == task.rowNumber }
+        if !task.earlyCompletionKeys.isEmpty {
+            snapshot.completedEarlyKeys = Array(Set(snapshot.completedEarlyKeys ?? []).union(task.earlyCompletionKeys)).sorted()
+            snapshot.openTasks.removeAll { $0.taskId == task.taskId && $0.date > task.date &&
+                $0.status == .open && $0.start == nil && $0.stop == nil && ($0.actualMinutes ?? 0) == 0 }
+        }
         if task.isOpenDisplayTask {
             snapshot.openTasks.append(task)
         }

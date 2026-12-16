@@ -141,7 +141,9 @@ final class LocalTestStore {
             let date = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "date" }?.value
                 ?? Date.trackerDateFormatter.string(from: Date())
-            let open = database.tasks.filter(\.isOpenDisplayTask).sorted {
+            let open = database.tasks.filter {
+                $0.isOpenDisplayTask && !($0.originalScheduleDate != nil && $0.stop != nil && $0.date < date)
+            }.sorted {
                 ($0.adjustedPriority ?? 0, $0.priority ?? 0) > ($1.adjustedPriority ?? 0, $1.priority ?? 0)
             }
             return try TrackerJSON.encoder.encode(TrackerSnapshot(
@@ -153,7 +155,8 @@ final class LocalTestStore {
                 taskSuggestions: taskSuggestions(database.tasks),
                 foodSuggestions: foodSuggestions(database.food),
                 sleep: database.sleep.first { $0.date == date },
-                healthSleep: database.healthSleep?.first { $0.date == date }, freeTime: []
+                healthSleep: database.healthSleep?.first { $0.date == date }, freeTime: [],
+                completedEarlyKeys: database.tasks.filter { ($0.originalScheduleDate ?? "") >= date }.flatMap(\.earlyCompletionKeys)
             ))
         }
         if method == "POST", path == "/tasks" {
@@ -169,6 +172,35 @@ final class LocalTestStore {
                 throw APIError.httpStatus(404, "Test task not found")
             }
             var task = database.tasks[index]
+            if method == "POST", components.count == 3, components[2] == "work-ahead" {
+                let input = try decode(WorkAheadRequest.self)
+                let conflict = APIError.httpStatus(409, "Task changed. Refresh before starting it.")
+                let today = Date.trackerDateFormatter.string(from: Date())
+                guard input.today == today, input.date == task.date, input.task == task.task,
+                      input.taskId == task.taskId, TrackerTime.minute(input.start) != nil else { throw conflict }
+                if let id = task.taskId, let current = database.tasks.last(where: { $0.taskId == id && $0.date == today }),
+                   current.id != task.id {
+                    guard current.originalScheduleDate != nil, current.status == .inProgress, current.stop == nil else { throw conflict }
+                    return try TrackerJSON.encoder.encode(current)
+                }
+                if task.date == today {
+                    guard task.originalScheduleDate != nil, task.status == .inProgress, task.start != nil,
+                          let stop = task.stop, stop <= input.start else { throw conflict }
+                    database.tasks[index].status = .logged
+                } else {
+                    guard task.date > today, task.status == .open, task.start == nil,
+                          task.stop == nil, (task.actualMinutes ?? 0) == 0 else { throw conflict }
+                }
+                if task.taskId == nil { task.taskId = UUID().uuidString; database.tasks[index].taskId = task.taskId }
+                let session = makeTask(CreateTaskRequest(date: today, task: task.task, category: task.category,
+                    comment: task.comment, priority: task.priority, estimateMinutes: task.estimateMinutes,
+                    start: input.start, status: .inProgress, source: "work_ahead",
+                    sourceId: task.date == today ? task.sourceId : task.date + "/" + task.id,
+                    taskId: task.taskId), row: database.nextRow)
+                database.nextRow += 1
+                database.tasks.append(session)
+                return try TrackerJSON.encoder.encode(session)
+            }
             if method == "PATCH", components.count == 2 {
                 let patch = try decode(TaskPatchRequest.self)
                 // The sandbox has no reading ledger. Never acknowledge a no-op.
@@ -186,8 +218,12 @@ final class LocalTestStore {
                 if let value = patch.status { task.status = value }
             } else if method == "POST", components.count == 3, components[2] == "complete" {
                 let completion = try decode(CompleteTaskRequest.self)
+                if task.originalScheduleDate != nil {
+                    if task.status == .done { return try TrackerJSON.encoder.encode(task) }
+                    guard task.status == .inProgress else { throw APIError.httpStatus(409, "Session changed") }
+                }
                 task.status = .done
-                task.stop = completion.stop ?? Date.trackerTimeFormatter.string(from: Date())
+                task.stop = task.stop ?? completion.stop ?? Date.trackerTimeFormatter.string(from: Date())
             } else {
                 throw APIError.httpStatus(404, "Unsupported test operation")
             }
@@ -197,6 +233,10 @@ final class LocalTestStore {
                 task.actualMinutes = nil
             }
             database.tasks[index] = task
+            if !task.earlyCompletionKeys.isEmpty {
+                database.tasks.removeAll { $0.taskId == task.taskId && $0.date > task.date && $0.status == .open &&
+                    $0.start == nil && $0.stop == nil && ($0.actualMinutes ?? 0) == 0 }
+            }
             reconcileProjectCompletion(database: &database)
             return try TrackerJSON.encoder.encode(task)
         }

@@ -76,6 +76,16 @@ struct TaskSuggestion: Codable, Identifiable, Equatable {
 }
 
 extension ScheduleItem {
+    var originalScheduleDate: String? {
+        guard source == "work_ahead", let sourceId, sourceId.contains("/") else { return nil }
+        return String(sourceId.prefix(10))
+    }
+
+    var earlyCompletionKeys: [String] {
+        guard originalScheduleDate != nil, let sourceId, status == .done, readingProgress == nil else { return [] }
+        return [logicalTaskKey, "row:" + String(sourceId.dropFirst(11))]
+    }
+
     // Fix the allowance at the start of the day. Crossing the estimated end
     // must not unlock another hour mid-session, nor mark the book finished.
     private func readingAllowance(before: Int) -> Int {

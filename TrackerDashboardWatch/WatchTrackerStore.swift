@@ -55,6 +55,13 @@ final class WatchTrackerStore {
     }
 
     func start(_ task: ScheduleItem) async {
+        if task.originalScheduleDate != nil {
+            do {
+                _ = try await apiClient.workAhead(task, at: Date())
+                await refresh()
+            } catch { lastError = error.localizedDescription }
+            return
+        }
         await patch(task, TaskPatchRequest(
             priority: nil,
             estimateMinutes: nil,
@@ -80,22 +87,13 @@ final class WatchTrackerStore {
     }
 
     func complete(_ task: ScheduleItem) async {
-        let stop = Date.trackerTimeFormatter.string(from: Date())
+        let stop = task.stop ?? Date.trackerTimeFormatter.string(from: Date())
         optimisticallyUpdate(task) { item in
             item.stop = stop
             item.status = .done
         }
 
         do {
-            _ = try await apiClient.updateTask(rowNumber: task.rowNumber, patch: TaskPatchRequest(
-                priority: nil,
-                estimateMinutes: nil,
-                comment: nil,
-                delay: nil,
-                start: nil,
-                stop: stop,
-                status: nil
-            ))
             _ = try await apiClient.completeTask(rowNumber: task.rowNumber, source: "watch", stop: stop)
             await refresh()
         } catch {

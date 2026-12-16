@@ -292,7 +292,13 @@ struct ProjectDetailView: View {
                         }
                         ForEach(history) { task in
                             HStack {
-                                Text(task.task)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(task.task)
+                                    if let scheduled = task.originalScheduleDate, task.status == .done {
+                                        Text("Done \(task.date) · Scheduled \(scheduled)")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                                 Spacer()
                                 Text(sync.projectCatalog.membership(for: task)?.resolution ?? task.status.rawValue)
                                     .font(.caption).foregroundStyle(.secondary)
@@ -485,15 +491,32 @@ private struct ProjectBranch: View {
                     if task.date == today {
                         TaskRowView(task: task, compact: true)
                     } else {
-                        // Upcoming tasks can be edited but never started early.
-                        Button { future = task } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(task.task).font(.subheadline.weight(.semibold))
-                                Label("Upcoming · \(task.date) · \(TrackerTime.label(task.sessionEstimateMinutes ?? 0))",
-                                      systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
-                            }.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                                .padding(.horizontal, 4).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                        HStack(spacing: 8) {
+                            Button { future = task } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(task.task).font(.subheadline.weight(.semibold))
+                                    Label("\(task.date) · \(TrackerTime.label(task.sessionEstimateMinutes ?? 0))",
+                                          systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                                    .padding(.horizontal, 4).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            if !closed && task.date > today && task.status == .open &&
+                                task.start == nil && task.stop == nil && (task.actualMinutes ?? 0) == 0 {
+                                Button {
+                                    Task { await sync.startTask(task) }
+                                } label: {
+                                    if sync.startingEarly.contains(task.rowNumber) {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Label("Start today", systemImage: "play.fill").font(.subheadline.weight(.semibold))
+                                    }
+                                }
+                                .buttonStyle(.bordered).tint(TrackerStyle.accent)
+                                .disabled(sync.startingEarly.contains(task.rowNumber))
+                                .accessibilityLabel("Start \(task.task) today")
+                                .help("Log time today and keep the original scheduled date")
+                            }
+                        }
                     }
                 }
                 .modifier(BranchLine(depth: depth, last: task.id == node.direct.last?.id && node.children.isEmpty, tint: tint))

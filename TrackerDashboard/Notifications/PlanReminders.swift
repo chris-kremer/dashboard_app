@@ -22,10 +22,10 @@ struct PlanReminder: Equatable {
         return UNNotificationRequest(identifier: id, content: content, trigger: trigger)
     }
 
-    static func upcoming(_ days: [String: [PlanBlock]], rows: [ScheduleItem], now: Date) -> [Self] {
+    static func upcoming(_ days: [String: [PlanBlock]], rows: [ScheduleItem], now: Date, completedEarlyKeys: [String] = []) -> [Self] {
         let today = Date.trackerDateFormatter.string(from: now)
         let calendar = Calendar(identifier: .gregorian)
-        var finished = Set<String>()
+        var finished = Set(completedEarlyKeys)
         var running = Set<String>()
         for row in rows where row.date == today {
             if row.status == .done || row.status == .cancelled {
@@ -138,7 +138,8 @@ final class PlanReminders {
                 warning = "Couldn’t read saved plans. Reminders will retry on refresh."
                 return
             }
-            upcoming = PlanReminder.upcoming(plans, rows: sync.snapshot.coverageSchedule, now: now)
+            upcoming = PlanReminder.upcoming(plans, rows: sync.snapshot.coverageSchedule, now: now,
+                                             completedEarlyKeys: sync.snapshot.completedEarlyKeys ?? [])
             var status = await center.notificationSettings().authorizationStatus
             if status == .notDetermined && !upcoming.isEmpty && pending == nil {
                 // A user who connected after launch may still have no notification decision.

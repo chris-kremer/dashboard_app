@@ -21,7 +21,8 @@ struct ProjectedScoreView: View {
                     healthSleep: current ? sync.healthSleep : nil, manualSleep: current ? snapshot.sleep : nil,
                     now: context.date)
                 let sleep = sync.localSleepScores[key] ?? sync.sharedSleepScore(on: key)
-                ProjectionStrip(input: DayProjection(coverage: coverage, sleepScore: sleep),
+                ProjectionStrip(input: DayProjection(coverage: coverage, sleepScore: sleep,
+                                                       completedEarlyKeys: snapshot.completedEarlyKeys ?? []),
                                 plan: plan, drag: drag, suggestion: suggestion, compact: compact,
                                 today: key == today)
             }

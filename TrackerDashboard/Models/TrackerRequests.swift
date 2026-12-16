@@ -128,6 +128,22 @@ enum ReadingTimeInput {
     }
 }
 
+struct WorkAheadRequest: Codable {
+    let task: String
+    let taskId: String?
+    let date: String
+    let today: String
+    let start: String
+
+    init(_ row: ScheduleItem, at now: Date) {
+        task = row.task
+        taskId = row.taskId
+        date = row.date
+        today = Date.trackerDateFormatter.string(from: now)
+        start = Date.trackerTimeFormatter.string(from: now)
+    }
+}
+
 struct CompleteTaskRequest: Codable, Equatable {
     var source: String
     var stop: String?

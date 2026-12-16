@@ -35,7 +35,6 @@ actor TrackerAPIClient {
         return try await send(request, responseType: TrackerSnapshot.self)
     }
 
-#if !os(watchOS)
     func fetchDayPlans(from day: String, backend: String, todayOnly: Bool = false) async throws -> [PlanRecord] {
         struct Index: Decodable { let plans: [PlanRecord] }
         guard !usesTestData, settings.apiBaseURL == backend else { throw CancellationError() }
@@ -50,6 +49,7 @@ actor TrackerAPIClient {
         return result.plans
     }
 
+#if !os(watchOS)
     func uploadPlan(_ record: PlanRecord, backend: String) async throws -> PlanRecord {
         guard !usesTestData, settings.apiBaseURL == backend else { throw CancellationError() }
         return try await sendJSON(record, method: "PUT", path: "plans/" + record.date, responseType: PlanRecord.self)
@@ -88,6 +88,17 @@ actor TrackerAPIClient {
 
     func updateTask(rowNumber: Int, patch: TaskPatchRequest) async throws -> ScheduleItem {
         try await sendJSON(patch, method: "PATCH", path: "tasks/\(rowNumber)", responseType: ScheduleItem.self)
+    }
+
+    func resumeWatchTask(_ row: ScheduleItem, at now: Date) async throws -> ScheduleItem {
+        let input = WorkAheadRequest(row, at: now)
+        let result = try await sendJSON(input, method: "POST", path: "tasks/\(row.rowNumber)/resume",
+                                        responseType: ScheduleItem.self)
+        guard result.date == input.today, result.status == .inProgress, result.start != nil, result.stop == nil,
+              result.rowNumber != row.rowNumber, row.taskId == nil || row.taskId == result.taskId else {
+            throw APIError.invalidResponse
+        }
+        return result
     }
 
     func workAhead(_ row: ScheduleItem, at now: Date) async throws -> ScheduleItem {

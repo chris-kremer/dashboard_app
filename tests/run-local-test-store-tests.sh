@@ -21,6 +21,8 @@ sources=("${model_sources[@]}"
   TrackerDashboardWidgets/TrackerWidgetModels.swift
   TrackerDashboardWidgets/WidgetDashboardData.swift
   TrackerDashboardWidgets/TimelineChartWidget.swift
+  TrackerDashboardWatch/WatchDay.swift
+  TrackerDashboardWatch/WatchService.swift
   tests/LocalTestStoreTests.swift)
 # Compile an immutable copy so cloud-file hydration cannot change input metadata
 # while Swift is compiling the source files.

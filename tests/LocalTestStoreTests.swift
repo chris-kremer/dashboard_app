@@ -1122,6 +1122,54 @@ struct LocalTestStoreTests {
         print("Private time and free time gap logging, coverage, timeline and widget checks passed")
     }
 
+    @MainActor static func testWatch(_ api: TrackerAPIClient) async throws {
+        let start = Calendar.current.startOfDay(for: Date())
+        let date = Date.trackerDateFormatter.string(from: start)
+        func clock(_ minute: Int) -> Date { start.addingTimeInterval(Double(minute) * 60) }
+        func request(_ action: WatchRequest.Action, _ minute: Int, _ item: WatchDay.Item? = nil) async throws {
+            let input = WatchRequest(action: action, date: date, demo: true, item: item,
+                                     text: "Wrist test", category: "Work", minutes: 25)
+            try await WatchService.apply(input, api: api, demo: true, now: clock(minute))
+        }
+        func summary(_ minute: Int) async throws -> WatchDay {
+            let snapshot = try await api.fetchSnapshot(date: date)
+            let day = WatchDay.make(snapshot, plan: [], demo: true, now: clock(minute))
+            let decoded = try JSONDecoder().decode(WatchDay.self, from: JSONEncoder().encode(day))
+            check(decoded == day && day.score == day.points.reduce(0, +), "Watch score and payload")
+            return day
+        }
+        try await request(.task, 475)
+        let task = try await summary(480).items.first { $0.title == "Wrist test" }!
+        try await request(.start, 480, task)
+        let running = try await summary(490).items.first { $0.id == task.id }!
+        check(running.running, "Watch start")
+        try await request(.pause, 490, running)
+        let paused = try await summary(540).items.first { $0.id == task.id }!
+        check(paused.paused && !paused.running, "Stopped task has no ticking timer")
+        do {
+            try await request(.pause, 541, running)
+            fatalError("Stale Watch action accepted")
+        } catch WatchIssue.changed {}
+        try await request(.start, 540, paused)
+        let resumed = try await summary(555).items.first { $0.title == "Wrist test" }!
+        check(resumed.id != task.id && resumed.running, "Watch preserves first interval")
+        try await request(.complete, 555, resumed)
+        let snapshot = try await api.fetchSnapshot(date: date)
+        let rows = snapshot.coverageSchedule.filter { $0.task == "Wrist test" }
+        let minutes = rows.flatMap { $0.trackedIntervals(on: date, now: clock(600)) }.map(\.count).reduce(0, +)
+        check(rows.count == 2 && minutes == 25, "Watch excludes the 50 minute break")
+        let finished = try await summary(556)
+        check(!finished.items.contains { $0.title == "Wrist test" }, "Watch hides completed tasks")
+        do {
+            try await request(.personal, 556)
+            fatalError("Watch logged over focus time")
+        } catch WatchIssue.occupied {}
+        try await request(.coffee, 560)
+        let logged = try await summary(561)
+        check(logged.drinks == finished.drinks + 1, "Quick log counts")
+        print("Watch actions, stale state, coverage, score and interval preservation passed")
+    }
+
     static func main() async throws {
         try testReadingAllowance()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tracker-test-\(UUID())")
@@ -1150,6 +1198,8 @@ struct LocalTestStoreTests {
         check(!lockedOwner.usesLocalTestData, "Temporary Keychain unavailability cannot change mode")
         let api = TrackerAPIClient(session: session, settings: settings, testStore: store)
         let date = Date.trackerDateFormatter.string(from: Date())
+        try await testWatch(TrackerAPIClient(session: session, settings: settings,
+            testStore: LocalTestStore(directory: directory.appendingPathComponent("watch"))))
         try await testGapActivities(api: TrackerAPIClient(session: session, settings: settings,
             testStore: LocalTestStore(directory: directory.appendingPathComponent("gap-activities"))))
         let initial = try await api.fetchSnapshot(date: date)

@@ -19,6 +19,7 @@ struct TrackerDashboardApp: App {
         SleepReminderScheduler.requestAuthorization()
         SleepReminderScheduler.update(for: SyncController.shared.snapshot)
 #if os(iOS)
+        WatchLink.shared.activate()
         SyncController.shared.registerBackgroundRefresh()
         SyncController.shared.scheduleBackgroundRefresh()
         NudgeNotifications.configure()
@@ -51,6 +52,13 @@ struct TrackerDashboardApp: App {
                         }
                     }
                 }
+#if os(iOS)
+                .onChange(of: syncController.snapshot) { _, _ in WatchLink.shared.publish() }
+                .onChange(of: syncController.plans.plan(for: syncController.snapshot.date).saved) { _, _ in
+                    WatchLink.shared.publish()
+                }
+                .onChange(of: mediaSyncController.snapshot) { _, _ in WatchLink.shared.publish() }
+#endif
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .active {
                         syncController.scheduleBackgroundRefresh()

@@ -1,79 +1,74 @@
 import SwiftUI
 
+struct WatchTaskCard: View {
+    let store: WatchTrackerStore
+    let item: WatchDay.Item
+    private var color: Color { item.running ? .sprout : (item.paused ? .honey : .pumpkin) }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            NavigationLink(value: item.key) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if item.running, let start = item.started {
+                        HStack(spacing: 4) {
+                            Image(systemName: "waveform")
+                            Text(start, style: .timer).monospacedDigit()
+                        }.font(.caption.bold()).foregroundStyle(color)
+                    } else {
+                        Text(item.paused ? "Paused" : item.planned ?? item.estimate.map(WatchDay.duration) ?? item.category)
+                            .font(.caption2.bold()).lineLimit(1).foregroundStyle(color)
+                    }
+                    Text(item.title).font(.footnote.bold()).lineLimit(2).minimumScaleFactor(0.82)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }
+            Button { Task { await store.perform(item.running ? .pause : .start, item: item) } } label: {
+                Image(systemName: item.running ? "pause.fill" : "play.fill")
+                    .font(.body).foregroundStyle(.black)
+                    .frame(width: 36, height: 36).background(color, in: Circle())
+                    .frame(width: 42, height: 44).contentShape(Rectangle())
+            }.disabled(store.busy)
+            .accessibilityLabel((item.running ? "Pause " : item.paused ? "Resume " : "Start ") + item.title)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 10).padding(.trailing, 3).padding(.vertical, 4)
+        .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 19))
+    }
+}
+
 struct WatchTaskDetailView: View {
-    var task: ScheduleItem
-    @Bindable var store: WatchTrackerStore
-
-    private var currentTask: ScheduleItem {
-        store.snapshot.schedule.first(where: { $0.id == task.id })
-            ?? store.snapshot.openTasks.first(where: { $0.id == task.id })
-            ?? task
-    }
-
-    private var isRunning: Bool {
-        currentTask.status == .inProgress || (currentTask.start != nil && currentTask.stop == nil)
-    }
+    let store: WatchTrackerStore
+    let key: String
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(currentTask.task)
-                        .font(.title3.weight(.semibold))
-                    Text(currentTask.category)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                HStack {
-                    if let estimate = currentTask.estimateMinutes {
-                        Label("\(estimate)m", systemImage: "clock")
+            if let item = store.day?.items.first(where: { $0.key == key }) {
+                VStack(spacing: 6) {
+                    Text(item.title).font(.headline).multilineTextAlignment(.center)
+                    if item.running, let start = item.started {
+                        Text(start, style: .timer).font(.title2.bold()).monospacedDigit().foregroundStyle(Color.sprout)
                     }
-                    if let priority = currentTask.priority {
-                        Label("P\(priority)", systemImage: "flag")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-                VStack(spacing: 8) {
                     Button {
-                        Task {
-                            if isRunning {
-                                await store.pause(currentTask)
-                            } else {
-                                await store.start(currentTask)
-                            }
-                        }
+                        Task { await store.perform(item.running ? .pause : .start, item: item) }
                     } label: {
-                        Label(isRunning ? "Pause" : "Start", systemImage: isRunning ? "pause.fill" : "play.fill")
+                        Label(item.running ? "Pause" : item.paused ? "Resume" : "Start",
+                              systemImage: item.running ? "pause.fill" : "play.fill")
+                    }.tint(.pumpkin)
+                    if !item.reading || item.running || item.paused {
+                        Button {
+                            Task { if await store.perform(.complete, item: item) { dismiss() } }
+                        } label: {
+                            Label(item.reading ? "End session" : "Complete", systemImage: "checkmark")
+                        }.tint(.sprout)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(isRunning ? .orange : .green)
-
-                    Button(role: .destructive) {
-                        Task { await store.complete(currentTask) }
-                    } label: {
-                        Label("Done", systemImage: "checkmark")
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.blue)
-                }
-
-                if let start = currentTask.start {
-                    Text("Started \(start)")
-                        .font(.caption2)
+                    if let planned = item.planned { Text(planned).foregroundStyle(Color.iris) }
+                    Text([item.category, item.estimate.map(WatchDay.duration)].compactMap { $0 }.joined(separator: " · "))
                         .foregroundStyle(.secondary)
-                }
-                if let stop = currentTask.stop {
-                    Text("Stopped \(stop)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                }.font(.footnote.bold()).disabled(store.busy)
+            } else {
+                Label("No longer open", systemImage: "checkmark.circle")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 8)
         }
-        .navigationTitle(isRunning ? "Running" : "Task")
+        .navigationTitle("Focus")
     }
 }

@@ -164,7 +164,7 @@
 		W2000000000000000000000E /* TrackerJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000D /* TrackerJSON.swift */; };
 		W2000000000000000000000F /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000F /* KeychainStore.swift */; };
 		W20000000000000000000010 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* AppSettings.swift */; };
-		W20000000000000000000011 /* TrackerDashboardWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000023 /* TrackerDashboardWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		W20000000000000000000011 /* PumpkinComplications.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000029 /* PumpkinComplications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		W20000000000000000000012 /* WatchSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = W10000000000000000000006 /* WatchSettingsView.swift */; };
 		W20000000000000000000013 /* HealthSleepEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000001 /* HealthSleepEntry.swift */; };
 		W20000000000000000000014 /* MediaModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* MediaModels.swift */; };
@@ -198,6 +198,20 @@
 		F62000000000000200000002 /* LocalTestStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F61000000000000000000002 /* LocalTestStore.swift */; };
 		F62000000000000300000002 /* LocalTestStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F61000000000000000000002 /* LocalTestStore.swift */; };
 		F62000000000000400000002 /* LocalTestStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F61000000000000000000002 /* LocalTestStore.swift */; };
+		DC630000000000000000000A /* WatchDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000000 /* WatchDay.swift */; };
+		DC6300000000000000000014 /* WatchDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000000 /* WatchDay.swift */; };
+		DC630000000000000000000B /* WatchLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000001 /* WatchLink.swift */; };
+		DC6300000000000000000015 /* WatchLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000001 /* WatchLink.swift */; };
+		DC630000000000000000000C /* WatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000002 /* WatchService.swift */; };
+		DC6300000000000000000016 /* WatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000002 /* WatchService.swift */; };
+		DC630000000000000000000E /* WatchQuickLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000004 /* WatchQuickLog.swift */; };
+		DC630000000000000000001E /* DayScore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4000000000000000000000 /* DayScore.swift */; };
+		DC630000000000000000001F /* DayPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC4000000000000000000000 /* DayPlan.swift */; };
+		DC6300000000000000000020 /* PlanAutoFill.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC8000000000000000000000 /* PlanAutoFill.swift */; };
+		DC6300000000000000000028 /* WatchAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000005 /* WatchAssets.xcassets */; };
+		DC6300000000000000000032 /* WatchDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000000 /* WatchDay.swift */; };
+		DC6300000000000000000035 /* WatchComplications.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6300000000000000000003 /* WatchComplications.swift */; };
+		DC6300000000000000000048 /* TrackerDashboardWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = W10000000000000000000005 /* TrackerDashboardWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -219,9 +233,10 @@
 			isa = PBXContainerItemProxy;
 			containerPortal = A00000000000000000000001 /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = A00000000000000000000005;
-			remoteInfo = TrackerDashboardWidgets;
+			remoteGlobalIDString = DC630000000000000000003F;
+			remoteInfo = PumpkinComplications;
 		};
+		DC630000000000000000004A /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = W00000000000000000000005; remoteInfo = TrackerDashboardWatch; };
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -253,11 +268,12 @@
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				W20000000000000000000011 /* TrackerDashboardWidgets.appex in Embed App Extensions */,
+				W20000000000000000000011 /* PumpkinComplications.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DC6300000000000000000049 /* Embed Watch Content */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = "$(CONTENTS_FOLDER_PATH)/Watch"; dstSubfolderSpec = 16; files = (DC6300000000000000000048,); name = "Embed Watch Content"; runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -355,6 +371,15 @@
 		F5100000000000000000000D /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
 		F61000000000000000000001 /* ProjectCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCatalog.swift; sourceTree = "<group>"; };
 		F61000000000000000000002 /* LocalTestStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalTestStore.swift; sourceTree = "<group>"; };
+		DC6300000000000000000000 /* WatchDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDay.swift; sourceTree = "<group>"; };
+		DC6300000000000000000001 /* WatchLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLink.swift; sourceTree = "<group>"; };
+		DC6300000000000000000002 /* WatchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchService.swift; sourceTree = "<group>"; };
+		DC6300000000000000000003 /* WatchComplications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchComplications.swift; sourceTree = "<group>"; };
+		DC6300000000000000000004 /* WatchQuickLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchQuickLog.swift; sourceTree = "<group>"; };
+		DC6300000000000000000005 /* WatchAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = WatchAssets.xcassets; sourceTree = "<group>"; };
+		DC6300000000000000000006 /* Watch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Watch.entitlements; sourceTree = "<group>"; };
+		DC6300000000000000000007 /* Complications.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Complications.plist; sourceTree = "<group>"; };
+		DC6300000000000000000029 /* PumpkinComplications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = PumpkinComplications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -386,6 +411,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DC630000000000000000003E /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -407,6 +433,7 @@
 				A10000000000000000000023 /* TrackerDashboardWidgets.appex */,
 				B10000000000000000000005 /* Pumpkin Planner.app */,
 				W10000000000000000000005 /* TrackerDashboardWatch.app */,
+				DC6300000000000000000029 /* PumpkinComplications.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -583,6 +610,14 @@
 				W10000000000000000000003 /* WatchRootView.swift */,
 				W10000000000000000000004 /* WatchTaskDetailView.swift */,
 				W10000000000000000000006 /* WatchSettingsView.swift */,
+				DC6300000000000000000000 /* WatchDay.swift */,
+				DC6300000000000000000001 /* WatchLink.swift */,
+				DC6300000000000000000002 /* WatchService.swift */,
+				DC6300000000000000000003 /* WatchComplications.swift */,
+				DC6300000000000000000004 /* WatchQuickLog.swift */,
+				DC6300000000000000000005 /* WatchAssets.xcassets */,
+				DC6300000000000000000006 /* Watch.entitlements */,
+				DC6300000000000000000007 /* Complications.plist */,
 			);
 			path = TrackerDashboardWatch;
 			sourceTree = "<group>";
@@ -613,11 +648,13 @@
 				A00000000000000000000007 /* Frameworks */,
 				A00000000000000000000008 /* Resources */,
 				A00000000000000000000009 /* Embed App Extensions */,
+				DC6300000000000000000049 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				A50000000000000000000001 /* PBXTargetDependency */,
+				DC630000000000000000004B /* PBXTargetDependency */,
 			);
 			name = TrackerDashboard;
 			productName = TrackerDashboard;
@@ -679,6 +716,7 @@
 			productReference = W10000000000000000000005 /* TrackerDashboardWatch.app */;
 			productType = "com.apple.product-type.application";
 		};
+		DC630000000000000000003F /* PumpkinComplications */ = {isa = PBXNativeTarget; buildConfigurationList = DC6300000000000000000040; buildPhases = (DC630000000000000000003C, DC630000000000000000003D, DC630000000000000000003E); buildRules = (); dependencies = (); name = PumpkinComplications; productName = PumpkinComplications; productReference = DC6300000000000000000029 /* PumpkinComplications.appex */; productType = "com.apple.product-type.app-extension"; };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -720,6 +758,7 @@
 				A00000000000000000000005 /* TrackerDashboardWidgets */,
 				B00000000000000000000005 /* TrackerDashboardMac */,
 				W00000000000000000000005 /* TrackerDashboardWatch */,
+				DC630000000000000000003F /* PumpkinComplications */,
 			);
 		};
 /* End PBXProject section */
@@ -754,9 +793,11 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DC6300000000000000000028 /* WatchAssets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DC630000000000000000003D /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -764,6 +805,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DC6300000000000000000016 /* WatchService.swift in Sources */,
+				DC6300000000000000000015 /* WatchLink.swift in Sources */,
+				DC6300000000000000000014 /* WatchDay.swift in Sources */,
 				F62000000000000100000001 /* ProjectCatalog.swift in Sources */,
 				F62000000000000100000002 /* LocalTestStore.swift in Sources */,
 				A20000000000000000000001 /* TrackerDashboardApp.swift in Sources */,
@@ -932,6 +976,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DC6300000000000000000020 /* PlanAutoFill.swift in Sources */,
+				DC630000000000000000001F /* DayPlan.swift in Sources */,
+				DC630000000000000000001E /* DayScore.swift in Sources */,
+				DC630000000000000000000E /* WatchQuickLog.swift in Sources */,
+				DC630000000000000000000C /* WatchService.swift in Sources */,
+				DC630000000000000000000B /* WatchLink.swift in Sources */,
+				DC630000000000000000000A /* WatchDay.swift in Sources */,
 				F62000000000000400000001 /* ProjectCatalog.swift in Sources */,
 				F62000000000000400000002 /* LocalTestStore.swift in Sources */,
 				W20000000000000000000001 /* TrackerDashboardWatchApp.swift in Sources */,
@@ -959,6 +1010,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DC630000000000000000003C /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (DC6300000000000000000032 /* WatchDay.swift in Sources */, DC6300000000000000000035 /* WatchComplications.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -974,9 +1026,10 @@
 		};
 		W50000000000000000000001 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = A00000000000000000000005 /* TrackerDashboardWidgets */;
+			target = DC630000000000000000003F /* PumpkinComplications */;
 			targetProxy = W40000000000000000000001 /* PBXContainerItemProxy */;
 		};
+		DC630000000000000000004B /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = W00000000000000000000005; targetProxy = DC630000000000000000004A; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -1060,7 +1113,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1088,7 +1141,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/TrackerDashboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1118,7 +1171,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1132,14 +1185,13 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.widgets;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = com.chriskremer.TrackerDashboard.mac.widgets;
 				REGISTER_APP_GROUPS = YES;
-				"PRODUCT_BUNDLE_IDENTIFIER[sdk=watch*]" = com.chriskremer.TrackerDashboard.watchkitapp.widgets;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx watchos watchsimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2,4";
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -1152,7 +1204,7 @@
                 "MACOSX_DEPLOYMENT_TARGET[sdk=macosx*]" = 14.0;
                 "ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1166,14 +1218,13 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.widgets;
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*]" = com.chriskremer.TrackerDashboard.mac.widgets;
 				REGISTER_APP_GROUPS = YES;
-				"PRODUCT_BUNDLE_IDENTIFIER[sdk=watch*]" = com.chriskremer.TrackerDashboard.watchkitapp.widgets;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = "XPC!";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx watchos watchsimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2,4";
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -1184,7 +1235,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1215,7 +1266,7 @@
 				CODE_SIGN_ENTITLEMENTS = TrackerDashboard/Mac/TrackerDashboardMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 62;
+				CURRENT_PROJECT_VERSION = 63;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -1243,18 +1294,23 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 63;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = TrackerDashboardWatch/Watch.entitlements;
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.chriskremer.TrackerDashboard;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = Tracker;
+				INFOPLIST_KEY_CFBundleDisplayName = "Pumpkin Planner";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				INFOPLIST_KEY_WKApplication = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.watchkitapp;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = APPL;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1271,18 +1327,23 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 63;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = TrackerDashboardWatch/Watch.entitlements;
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.chriskremer.TrackerDashboard;
 				DEVELOPMENT_TEAM = Y6786ATMVK;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = Tracker;
+				INFOPLIST_KEY_CFBundleDisplayName = "Pumpkin Planner";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				INFOPLIST_KEY_WKApplication = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.watchkitapp;
 				PRODUCT_BUNDLE_PACKAGE_TYPE = APPL;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1295,6 +1356,48 @@
 			};
 			name = Release;
 		};
+		DC6300000000000000000041 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TrackerDashboardWatch/Watch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 63;
+				DEVELOPMENT_TEAM = Y6786ATMVK;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TrackerDashboardWatch/Complications.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				MARKETING_VERSION = 3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.watchkitapp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug; };
+		DC6300000000000000000042 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TrackerDashboardWatch/Watch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 63;
+				DEVELOPMENT_TEAM = Y6786ATMVK;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TrackerDashboardWatch/Complications.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				MARKETING_VERSION = 3.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.chriskremer.TrackerDashboard.watchkitapp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1343,6 +1446,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		DC6300000000000000000040 /* Build configuration list for PumpkinComplications */ = {isa = XCConfigurationList; buildConfigurations = (DC6300000000000000000041, DC6300000000000000000042); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 	};
 	rootObject = A00000000000000000000001 /* Project object */;

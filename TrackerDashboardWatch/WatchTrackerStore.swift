@@ -1,137 +1,122 @@
-import Foundation
-import Observation
+import SwiftUI
+import WatchKit
+import WidgetKit
 
-@MainActor
-@Observable
+@MainActor @Observable
 final class WatchTrackerStore {
-    var snapshot: TrackerSnapshot = .empty
-    var isRefreshing = false
-    var lastError: String?
-    var lastRefresh: Date?
+    enum Page: String, Hashable { case today, tasks, log, score }
+    var page = Page.today
+    var path = NavigationPath()
+    private(set) var day = WatchDay.cached()
+    private(set) var direct = UserDefaults.standard.bool(forKey: "watch.direct")
+    private(set) var busy = false
+    private(set) var saving = false
+    private(set) var status: String?
+    var error: String?
+    var toast: String?
+    private var installed = false
+    private var lastAttempt: Date?
+    private var preview = false
 
-    private let apiClient: TrackerAPIClient
-
-    init(apiClient: TrackerAPIClient = .shared) {
-        self.apiClient = apiClient
+    func activate() {
+        guard !installed else { return }
+        installed = true
+        lastAttempt = Date()
+#if targetEnvironment(simulator) && DEBUG
+        if let page = UserDefaults.standard.string(forKey: "wrist-preview").flatMap(Page.init(rawValue:)) {
+            preview = true
+            self.page = page
+            day = .example(now: Date())
+            return
+        }
+#endif
+        WatchLink.shared.onDay = { [weak self] value in
+            guard let self, !self.direct else { return }
+            self.receive(value)
+        }
+        WatchLink.shared.onReady = { [weak self] in
+            guard let self, !self.direct else { return }
+            Task { await self.refresh() }
+        }
+        WatchLink.shared.activate()
+        if direct { Task { await refresh() } }
     }
 
-    var openTasks: [ScheduleItem] {
-        snapshot.todayOpenTasks
+    func open(_ url: URL) {
+        guard url.scheme == "pumpkinwatch", let host = url.host else { return }
+        path = NavigationPath()
+        page = Page(rawValue: host) ?? .today
+        if host == "focus", let focus = day?.focus { path.append(focus.key) }
     }
 
-    var activeTasks: [ScheduleItem] {
-        snapshot.schedule
-            .filter { $0.status == .inProgress || ($0.start != nil && $0.stop == nil) }
-            .sorted { ($0.start ?? "") < ($1.start ?? "") }
+    private func receive(_ value: WatchDay) {
+        guard value.isToday(Date()), value.timestamp >= day?.timestamp ?? .distantPast else { return }
+        day = value
+        status = nil
+        value.cache()
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
-    var nextBlock: ScheduleItem? {
-        let now = Date()
-        return snapshot.schedule
-            .filter { item in
-                guard let start = item.dateTime(from: item.start) else { return false }
-                return start > now && start.timeIntervalSince(now) <= 12 * 60 * 60
-            }
-            .sorted {
-                ($0.dateTime(from: $0.start) ?? .distantFuture) <
-                ($1.dateTime(from: $1.start) ?? .distantFuture)
-            }
-            .first
+    func select(direct: Bool) async {
+        guard !busy, !preview else { return }
+        self.direct = direct
+        UserDefaults.standard.set(direct, forKey: "watch.direct")
+        day = nil
+        WatchDay.group?.removeObject(forKey: "watch.day.v1")
+        WidgetCenter.shared.reloadAllTimelines()
+        path = NavigationPath()
+        page = .today
+        await refresh()
+    }
+
+    func refreshIfNeeded() async {
+        if day?.isToday(Date()) == false { day = nil }
+        guard installed, Date().timeIntervalSince(lastAttempt ?? .distantPast) >= 55 else { return }
+        await refresh()
     }
 
     func refresh() async {
-        isRefreshing = true
-        defer { isRefreshing = false }
+        _ = await perform(.refresh)
+    }
 
+    @discardableResult
+    func perform(_ action: WatchRequest.Action, item: WatchDay.Item? = nil, text: String = "",
+                 category: String = "", minutes: Int = 15) async -> Bool {
+        guard !busy, !preview else { return false }
+        let write = action != .refresh
+        if write && day?.isToday(Date()) != true {
+            error = "Refresh today before logging."
+            return false
+        }
+        let request = WatchRequest(action: action, date: day?.day ?? "", demo: day?.demo ?? false,
+                                   item: item, text: text, category: category, minutes: minutes)
+        lastAttempt = Date()
+        busy = true
+        saving = write
+        defer { busy = false; saving = false }
+        let reply: WatchReply
         do {
-            let date = Date.trackerDateFormatter.string(from: Date())
-            snapshot = try await apiClient.fetchSnapshot(date: date)
-            try? SharedCache.shared.saveSnapshot(snapshot)
-            lastError = nil
-            lastRefresh = Date()
+            if direct { reply = await WatchService.respond(request) }
+            else { reply = try await WatchLink.shared.send(request) }
         } catch {
-            lastError = error.localizedDescription
+            status = WatchIssue.disconnected.localizedDescription
+            if write { self.error = "Couldn’t confirm the save. Refresh before retrying." }
+            return false
         }
-    }
-
-    func start(_ task: ScheduleItem) async {
-        if task.originalScheduleDate != nil {
-            do {
-                _ = try await apiClient.workAhead(task, at: Date())
-                await refresh()
-            } catch { lastError = error.localizedDescription }
-            return
+        if let value = reply.day { receive(value) }
+        if let issue = reply.error {
+            status = issue
+            if write { error = issue }
         }
-        await patch(task, TaskPatchRequest(
-            priority: nil,
-            estimateMinutes: nil,
-            comment: nil,
-            delay: nil,
-            start: Date.trackerTimeFormatter.string(from: Date()),
-            stop: nil,
-            status: .inProgress,
-            clearsStop: true
-        ))
-    }
-
-    func pause(_ task: ScheduleItem) async {
-        await patch(task, TaskPatchRequest(
-            priority: nil,
-            estimateMinutes: nil,
-            comment: nil,
-            delay: nil,
-            start: nil,
-            stop: Date.trackerTimeFormatter.string(from: Date()),
-            status: .inProgress
-        ))
-    }
-
-    func complete(_ task: ScheduleItem) async {
-        let stop = task.stop ?? Date.trackerTimeFormatter.string(from: Date())
-        optimisticallyUpdate(task) { item in
-            item.stop = stop
-            item.status = .done
+        guard reply.saved else { return false }
+        WKInterfaceDevice.current().play(.success)
+        switch action {
+        case .complete: toast = item?.reading == true ? "Session saved" : "Task complete!"
+        case .start: toast = "Timer started"
+        case .pause: toast = "Timer paused"
+        case .task: toast = "Task added"
+        default: toast = "Logged"
         }
-
-        do {
-            _ = try await apiClient.completeTask(rowNumber: task.rowNumber, source: "watch", stop: stop)
-            await refresh()
-        } catch {
-            lastError = error.localizedDescription
-            await refresh()
-        }
-    }
-
-    private func patch(_ task: ScheduleItem, _ patch: TaskPatchRequest) async {
-        optimisticallyUpdate(task) { item in
-            if let start = patch.start {
-                item.start = start
-            }
-            if patch.clearsStop {
-                item.stop = nil
-            } else if let stop = patch.stop {
-                item.stop = stop
-            }
-            if let status = patch.status {
-                item.status = status
-            }
-        }
-
-        do {
-            _ = try await apiClient.updateTask(rowNumber: task.rowNumber, patch: patch)
-            await refresh()
-        } catch {
-            lastError = error.localizedDescription
-            await refresh()
-        }
-    }
-
-    private func optimisticallyUpdate(_ task: ScheduleItem, mutate: (inout ScheduleItem) -> Void) {
-        if let index = snapshot.schedule.firstIndex(where: { $0.id == task.id }) {
-            mutate(&snapshot.schedule[index])
-        }
-        if let index = snapshot.openTasks.firstIndex(where: { $0.id == task.id }) {
-            mutate(&snapshot.openTasks[index])
-        }
+        return true
     }
 }

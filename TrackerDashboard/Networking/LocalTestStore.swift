@@ -172,19 +172,21 @@ final class LocalTestStore {
                 throw APIError.httpStatus(404, "Test task not found")
             }
             var task = database.tasks[index]
-            if method == "POST", components.count == 3, components[2] == "work-ahead" {
+            if method == "POST", components.count == 3, ["work-ahead", "resume"].contains(components[2]) {
+                let resume = components[2] == "resume"
                 let input = try decode(WorkAheadRequest.self)
                 let conflict = APIError.httpStatus(409, "Task changed. Refresh before starting it.")
                 let today = Date.trackerDateFormatter.string(from: Date())
                 guard input.today == today, input.date == task.date, input.task == task.task,
                       input.taskId == task.taskId, TrackerTime.minute(input.start) != nil else { throw conflict }
+                if resume && (task.date != today || task.start == nil || task.stop == nil) { throw conflict }
                 if let id = task.taskId, let current = database.tasks.last(where: { $0.taskId == id && $0.date == today }),
                    current.id != task.id {
-                    guard current.originalScheduleDate != nil, current.status == .inProgress, current.stop == nil else { throw conflict }
+                    guard resume || current.originalScheduleDate != nil, current.status == .inProgress, current.stop == nil else { throw conflict }
                     return try TrackerJSON.encoder.encode(current)
                 }
                 if task.date == today {
-                    guard task.originalScheduleDate != nil, task.status == .inProgress, task.start != nil,
+                    guard resume || task.originalScheduleDate != nil, task.status == .inProgress, task.start != nil,
                           let stop = task.stop, stop <= input.start else { throw conflict }
                     database.tasks[index].status = .logged
                 } else {
@@ -194,7 +196,8 @@ final class LocalTestStore {
                 if task.taskId == nil { task.taskId = UUID().uuidString; database.tasks[index].taskId = task.taskId }
                 let session = makeTask(CreateTaskRequest(date: today, task: task.task, category: task.category,
                     comment: task.comment, priority: task.priority, estimateMinutes: task.estimateMinutes,
-                    start: input.start, status: .inProgress, source: "work_ahead",
+                    start: input.start, status: .inProgress,
+                    source: resume && task.originalScheduleDate == nil ? "watch_resume" : "work_ahead",
                     sourceId: task.date == today ? task.sourceId : task.date + "/" + task.id,
                     taskId: task.taskId), row: database.nextRow)
                 database.nextRow += 1

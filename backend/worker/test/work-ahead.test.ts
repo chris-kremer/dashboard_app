@@ -8,6 +8,7 @@ function plan(id = "stable") {
   return Object.assign(Array(21).fill(""), {0: date, 1: "Draft", 2: "Work", 3: "=literal notes", 4: 2,
     5: 30, 11: "open", 14: "14:00", 15: "14:30", 20: id});
 }
+let savedBlocks: object[] = [];
 let rows: any[][], batches: number, loseResponse: boolean, coordinator: ProjectCoordinator;
 function send(path: string, body?: unknown, method = body ? "POST" : "GET") {
   return coordinator.fetch(new Request("https://fixture" + path, { method, body: JSON.stringify(body) }));
@@ -19,11 +20,14 @@ async function snapshot(day: string) {
 beforeEach(() => {
   vi.useFakeTimers({toFake:["Date"]});
   vi.setSystemTime(new Date(today + "T11:00:00Z"));
+  savedBlocks = [];
   rows = [plan(), plan("independent")]; batches = 0; loseResponse = false;
   let queue = Promise.resolve();
   coordinator = new ProjectCoordinator({storage:{get: async () => undefined}, blockConcurrencyWhile(fn:()=>Promise<Response>) {
     const next = queue.then(fn); queue = next.then(()=>{}); return next;
-  }} as unknown as DurableObjectState, { SPREADSHEET_ID:"fixture", GOOGLE_SERVICE_ACCOUNT_JSON:'{"private_key":""}' } as Env);
+  }} as unknown as DurableObjectState, { DAY_PLAN_COORDINATOR: {
+    idFromName: () => ({}), get: () => ({ fetch: async () => Response.json({plans:[{blocks:savedBlocks}]}) })
+  } as unknown as DurableObjectNamespace, SPREADSHEET_ID:"fixture", GOOGLE_SERVICE_ACCOUNT_JSON:'{"private_key":""}' } as Env);
   vi.spyOn(crypto.subtle,"importKey").mockResolvedValue({} as CryptoKey);
   vi.spyOn(crypto.subtle,"sign").mockResolvedValue(new ArrayBuffer(4));
   vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
@@ -108,4 +112,77 @@ it("rejects stale rows, invalid dates and conflicts without changing a cell", as
   rows.push(Object.assign(plan(), {0:today,11:"done"}));
   expect((await send("/tasks/2/work-ahead",start)).status).toBe(409);
   expect(batches).toBe(0);
+});
+
+const move = {id:"a87ba5f3-ce71-4836-bae5-84590b53a45d",today,date:today,task:"Draft",taskId:"stable",to:date,committed:true,undo:false};
+it("moves once despite a lost response, freezes plan points, and restores the original on undo",async()=>{
+  rows[0][0]=today;rows[0][6]=12;
+  loseResponse=true;
+  expect((await send("/tasks/2/move",move)).ok).toBe(false);
+  const retry=await send("/tasks/2/move",move);
+  expect(await retry.json()).toMatchObject({source:{move:{weight:12}},next:{date,taskId:"stable",comment:"=literal notes"}});
+  expect(batches).toBe(1);
+  expect((await snapshot(today)).openTasks.filter(r=>r.taskId==="stable").map(r=>r.date)).toEqual([date]);
+  expect((await send("/tasks/2/complete",{stop:"11:00"})).status).toBe(409);
+  expect((await send("/tasks/2/move",{...move,undo:true})).ok).toBe(true);
+  expect((await snapshot(today)).openTasks.filter(r=>r.taskId==="stable").map(r=>r.date)).toEqual([today]);
+  expect((await snapshot(date)).schedule.map(r=>r.taskId)).toEqual(["independent"]);
+});
+it("never moves a running timer or overwrites later work, and keeps paused time today",async()=>{
+  Object.assign(rows[0],{0:today,9:"09:00",11:"in_progress"});
+  const paused={...move,start:"09:00",stop:"09:13",to:"someday"};
+  expect((await send("/tasks/2/move",{...move,start:"09:00"})).status).toBe(409);
+  rows[0][10]="09:13";
+  expect((await send("/tasks/2/move",paused)).ok).toBe(true);
+  const s=await snapshot(today);
+  expect(s.schedule[0]).toMatchObject({status:"logged",start:"09:00",stop:"09:13"});
+  expect(s.openTasks.find(r=>r.taskId==="stable")).toMatchObject({date:"someday",status:"open"});
+  rows[2][1]="Revised name";
+  expect((await send("/tasks/2/move",{...paused,undo:true})).status).toBe(409);
+  expect(batches).toBe(1);
+});
+it("rejects competing destinations, stale identities and past dates",async()=>{
+  rows[0][0]=today;
+  for (const change of [{taskId:"other"},{task:"other"},{to:"2026-02-01"},{to:"2027-02-29"}])
+    expect((await send("/tasks/2/move",{...move,...change})).status).toBe(409);
+  const results=await Promise.all([send("/tasks/2/move",move),
+    send("/tasks/2/move",{...move,id:crypto.randomUUID(),to:"drop"})]);
+  expect(results.map(r=>r.status)).toEqual([200,409]);
+  expect(batches).toBe(1);
+});
+
+it("consults the saved plan even from a stale client and leaves unplanned moves unweighted", async()=>{
+  rows[0][0]=today;rows[0][6]=18;
+  savedBlocks=[{kind:"task",sourceKey:"task:stable"}];
+  const response=await send("/tasks/2/move",{...move,committed:false});
+  expect(await response.json()).toMatchObject({source:{move:{weight:18}}});
+  const bring={...move,id:crypto.randomUUID(),date,to:today,committed:false};
+  const moved=await send("/tasks/4/move",bring);
+  expect(moved.ok).toBe(true);
+  expect((await snapshot(today)).openTasks.filter(r=>r.taskId==="stable").map(r=>r.date)).toEqual([today]);
+  savedBlocks=[];
+  const dropped=await send("/tasks/5/move",{...move,id:crypto.randomUUID(),committed:false,to:"drop"});
+  expect((await dropped.json() as any).source.move.weight).toBeUndefined();
+  expect((await snapshot(today)).openTasks.filter(r=>r.taskId==="stable")).toEqual([]);
+});
+
+it("returns a paused early start to the original day without duplicating its future row",async()=>{
+  await send("/tasks/2/work-ahead",start);
+  await send("/tasks/4",{stop:"09:10",status:"in_progress"},"PATCH");
+  const input={...move,start:"09:00",stop:"09:10"};
+  expect(await (await send("/tasks/4/move",input)).json()).toMatchObject({source:{move:{reused:true}},next:{rowNumber:2}});
+  expect(rows).toHaveLength(3);
+  expect((await send("/tasks/4/move",{...input,undo:true})).ok).toBe(true);
+  expect(rows[0]).toEqual(plan());
+});
+
+it("assigns identity to a legacy row, supports Someday and rejects undo after work starts",async()=>{
+  rows[0]=plan("");rows[0][0]=today;
+  const input={...move,taskId:undefined,to:"someday"};
+  const r=await send("/tasks/2/move",input);
+  expect(r.ok).toBe(true);
+  expect(rows[0][20]).toBeTruthy();
+  expect(rows[2][20]).toBe(rows[0][20]);
+  rows[2][9]="12:00";rows[2][11]="in_progress";
+  expect((await send("/tasks/2/move",{...input,undo:true})).status).toBe(409);
 });

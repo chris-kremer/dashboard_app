@@ -1,3 +1,4 @@
+import { reschedule } from "./reschedule";
 import { retirePlan, type SheetWrite, appendTask, buildTaskPatchValues, completeTask, readScheduleRow, patchTask, ensureTaskIdentityColumn, parseSchedule, readSnapshot, sheetsBatchUpdate, getAccessToken, SHEET_RANGES } from "./sheets";
 import { annotateReading, isBook, readingClock, readingLedger, reconcileReading, representative } from "./reading";
 import { validSleepDate } from "./health-sleep";
@@ -16,12 +17,15 @@ export function needsCompletionTask(document: ProjectDocument, project: Project,
   if (project.closed || !project.completionTask) return false;
   return document.memberships.filter(m => m.projectId === project.id).every(m => {
     if (m.resolution) return true;
-    const rows = schedule.filter(r => r.taskId === m.taskId);
+    const related = schedule.filter(r => r.taskId === m.taskId);
+    const movedDays = new Set(related.filter(r => r.move).map(r => r.date));
+    const rows = related.filter(r => r.move?.to === "drop" ||
+      (!r.move && !(r.status === "logged" && movedDays.has(r.date))));
     const current = rows.filter(r => r.date === today).sort((a, b) => b.rowNumber - a.rowNumber);
     const future = rows.filter(r => r.date > today).sort((a, b) => a.date.localeCompare(b.date) || b.rowNumber - a.rowNumber);
     const past = rows.filter(r => r.date < today).sort((a, b) => b.date.localeCompare(a.date) || b.rowNumber - a.rowNumber);
     const task = current[0] ?? future[0] ?? past[0];
-    return task?.status === "done" || task?.status === "cancelled";
+    return task?.status === "done" || task?.status === "cancelled" || task?.move?.to === "drop";
   });
 }
 
@@ -123,7 +127,7 @@ export class ProjectCoordinator {
     if (body.today !== today || typeof body.start !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(body.start)) return conflict();
     const rows = await readProjectSchedule(this.env);
     const task = rows.find(r => r.rowNumber === n);
-    if (!task || task.date !== body.date || task.task !== body.task || task.taskId !== body.taskId ||
+    if (!task || task.move || task.date !== body.date || task.task !== body.task || task.taskId !== body.taskId ||
         document.memberships.some(m => m.taskId === task.taskId && m.resolution)) return conflict();
     const resume = task.date === today && !!task.start && !!task.stop;
     if (resumeOnly ? !resume : resume && task.source !== "work_ahead") return conflict();
@@ -131,7 +135,9 @@ export class ProjectCoordinator {
                      !task.start && !task.stop && !task.actualMinutes)) return conflict();
     if (task.taskId && rows.some(r => r.taskId === task.taskId && r.date < today &&
         r.status === "in_progress" && r.start && !r.stop)) return conflict();
-    const current = task.taskId ? rows.filter(r => r.taskId === task.taskId && r.date === today)
+    const moved = task.taskId && rows.some(r => r.taskId === task.taskId && r.date === today && r.move);
+    const current = task.taskId ? rows.filter(r => !r.move && r.taskId === task.taskId && r.date === today &&
+      !(moved && r.status === "logged"))
       .sort((a,b) => b.rowNumber - a.rowNumber)[0] : undefined;
     if (current && current !== task) {
       if ((!resumeOnly && current.source !== "work_ahead") || current.status !== "in_progress" || !current.start || current.stop) return conflict();
@@ -161,7 +167,7 @@ export class ProjectCoordinator {
     const row = schedule.find(r => r.rowNumber === rowNumber);
     const membership = document.memberships.find(m => m.taskId === row?.taskId);
     const project = document.projects.find(p => p.id === membership?.projectId && p.readingPolicy && !p.closed);
-    if (!row || !membership || !project || !isBook(row.task) || row.source === "project_completion" || row.status === "cancelled") {
+    if (!row || row.move || !membership || !project || !isBook(row.task) || row.source === "project_completion" || row.status === "cancelled") {
       throw new Error("Select a reading project book");
     }
     const rows = schedule.filter(r => r.taskId === row.taskId);
@@ -184,7 +190,7 @@ export class ProjectCoordinator {
       const localTime = `${String(Math.floor(minute/60)).padStart(2,"0")}:${String(minute%60).padStart(2,"0")}`;
       const updates = [];
       for (const copy of rows) {
-        if (copy.bookFinished || copy.status === "cancelled" || (copy !== row && copy.date < today)) continue;
+        if (copy.move || copy.bookFinished || copy.status === "cancelled" || (copy !== row && copy.date < today)) continue;
         if (copy.date > today && copy.status === "open" && !copy.start && !copy.stop && !copy.actualMinutes &&
             rows.some(r => r.source === "work_ahead")) {
           updates.push(retirePlan(copy));
@@ -249,6 +255,14 @@ export class ProjectCoordinator {
           const schedule = await this.afterTaskWrite(document);
           return response(schedule.find(r => r.rowId === row.rowId) ?? row, 201);
         }
+        const moving = path.match(/^\/tasks\/(\d+)\/move$/);
+        if (moving && request.method === "POST") {
+          const rows = await readProjectSchedule(this.env);
+          const row = rows.find(r => r.rowNumber === Number(moving[1]));
+          if (!row || document.memberships.some(m => m.taskId === row.taskId && m.resolution))
+            return response({error:"Task changed"},409);
+          return await reschedule(this.env, rows, row, await request.json());
+        }
         const interval = path.match(/^\/tasks\/(\d+)\/(work-ahead|resume)$/);
         if (interval && request.method === "POST") {
           return await this.startInterval(document, Number(interval[1]), await request.json(), interval[2] === "resume");
@@ -264,7 +278,7 @@ export class ProjectCoordinator {
             if (body.source === "work_ahead") return response({error:"Use the work-ahead action"},400);
             if ("status" in body || "start" in body || "stop" in body || "source" in body || "sourceId" in body) {
               const existing = await readScheduleRow(this.env, Number(task[1]));
-              if (!existing) return response({error:"Task no longer available"}, 409);
+              if (!existing || existing.move) return response({error:"Task no longer available"}, 409);
               if (existing.source === "work_ahead" && (existing.status === "done" || existing.status === "logged" ||
                   "start" in body || "source" in body || "sourceId" in body || body.status === "done" || (existing.stop && body.stop && body.stop !== existing.stop))) {
                 return response({error:"Refresh the early session before changing it."}, 409);
@@ -286,7 +300,7 @@ export class ProjectCoordinator {
             // must not lengthen an archived interval or undo a terminal marker.
             let stop = body.stop;
             const existing = await readScheduleRow(this.env, Number(task[1]));
-            if (!existing) throw new Error("Task not found");
+            if (!existing || existing.move) return response({error:"Task no longer available"},409);
             let reading = false;
             if (document.projects.some(p => p.readingPolicy)) {
               const member = document.memberships.find(m => m.taskId === existing.taskId);

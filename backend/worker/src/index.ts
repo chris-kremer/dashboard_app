@@ -71,7 +71,7 @@ export default {
         return env.PROJECT_COORDINATOR.get(id).fetch(request);
       }
 
-      if (url.pathname === "/tasks" || /^\/tasks\/\d+(?:\/(?:complete|work-ahead|resume))?$/.test(url.pathname)) {
+      if (url.pathname === "/tasks" || /^\/tasks\/\d+(?:\/(?:complete|work-ahead|resume|move))?$/.test(url.pathname)) {
         const id = env.PROJECT_COORDINATOR.idFromName("primary");
         const result = await env.PROJECT_COORDINATOR.get(id).fetch(request);
         if (result.ok) await notifyTaskStateChanged(env);

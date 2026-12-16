@@ -67,6 +67,7 @@ function suppressed(rows: ScheduleItem[], block: Block, date: string) {
     (r.source === "work_ahead" && block.sourceKey === "row:" + r.sourceId?.slice(11)) ||
     (r.taskId && block.sourceKey === "task:" + r.taskId.trim())));
   const latest = matches.sort((a, b) => b.date.localeCompare(a.date) || b.rowNumber - a.rowNumber)[0];
+  if (latest?.move) return true;
   return latest && (latest.status === "done" || latest.status === "cancelled" ||
     (latest.date === date && latest.status === "in_progress" && !latest.stop));
 }

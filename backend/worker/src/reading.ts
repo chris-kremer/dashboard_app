@@ -3,6 +3,7 @@ import type { Env, ScheduleItem } from "./types";
 import type { ProjectDocument } from "./projects";
 
 export function representative(rows: ScheduleItem[], today: string): ScheduleItem | undefined {
+  rows = rows.filter(r => !r.move || r.move.to === "drop");
   const current = rows.filter(r => r.date === today).sort((a,b) => b.rowNumber-a.rowNumber);
   return current.find(r => r.status === "in_progress" && r.start && !r.stop)
     ?? current.find(r => r.status !== "cancelled") ?? current[0]
@@ -79,6 +80,9 @@ export async function reconcileReading(document: ProjectDocument, schedule: Sche
       continue;
     }
     if (m.resolution) continue;
+    // A deliberately deferred book must not get an automatic continuation.
+    if (rows.some(r => r.move) && !rows.some(r => r.date === today && pendingRow(r)) &&
+        (rows.some(r => r.date > today && pendingRow(r)) || rows.some(r => r.move?.to === "drop"))) continue;
     const pastAndToday = rows.filter(r => r.date <= today);
     const task = pastAndToday.find(r => r.status !== "cancelled");
     if (!task || !isBook(task.task) || task.source === "project_completion") continue;

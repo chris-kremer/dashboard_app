@@ -38,3 +38,12 @@ Column U must be unused or already labeled `task_id`; the Worker refuses to over
 - Use `POST /tasks/:rowNumber/work-ahead` with the original `task`, `taskId` (omit if absent), `date`, and the local `today` and `start` (HH:mm). The coordinator checks the row and date, assigns a legacy ID if needed and creates one actual interval today. Resume using the paused interval's row number and fingerprint. Use the regular completion endpoint on the working row.
 - A session has R = `work_ahead`, S = `YYYY-MM-DD/schedule:<original row>` and the same U as the plan. Never roll these sessions forward. The original future plan remains pending if work pauses. Resume archives the stopped interval without changing its times.
 - Finishing closes unstarted future plans sharing that ID in the same Sheets batch. L = `cancelled` and N = `completed_early` retire only the planned slot. Its schedule date and planned times stay in the Sheet. Do not copy, reactivate or count this slot. Only the actual session carries completion credit. Ending a reading session still does not finish a book.
+
+## Explicit task moves (build 65)
+
+A user can move open work to a later date, bring it back, set it aside for Someday, or drop it. The Worker retires the original row and creates the next row in one batch. The previous row keeps its original date, stable ID and actual interval. It uses status `logged` for stopped work or `cancelled` when unstarted, with a `move:` record in column N. Preserve this history. A move undone before the continuation is edited marks the redundant continuation cancelled with `move_undone`.
+
+- Skip every retired row during rollover. Never copy a status provenance marker to a new open row.
+- A row with the literal `someday` in column A represents undated work. Keep it out of daily rollover and dated suggestions until the user explicitly assigns a date.
+- When a task ID already has a current, later, or Someday continuation, do not roll an earlier copy forward too. Titles alone cannot distinguish occurrences.
+- Scheduled moves retain the same task ID in column U. Active plan slots for moved work are suppressed on the old date, while the original saved plan and committed priority weight remain available for Undo and scoring.

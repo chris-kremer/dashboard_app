@@ -37,6 +37,8 @@ export interface ScheduleItem {
   sourceId?: string;
   importedAt?: string;
   taskId?: string;
+  move?: import("./reschedule").TaskMove;
+  unsnoozedPriority?: number;
   bookFinished?: boolean;
   readingProgress?: { loggedBeforeDateMinutes: number; loggedOnDateMinutes: number; calculatedAt: string; liveRowId?: string; liveDate?: string; liveStart?: string };
 }

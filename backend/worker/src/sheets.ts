@@ -1,3 +1,4 @@
+import { parseMove } from "./reschedule";
 import type { CaffeineEntry, Env, FoodEntry, FoodSuggestion, FreeTimeEntry, ScheduleItem, SleepEntry, TaskSuggestion, TrackerSnapshot } from "./types";
 
 const SHEETS_BASE = "https://sheets.googleapis.com/v4/spreadsheets";
@@ -303,6 +304,8 @@ export function parseSchedule(rows: unknown[][], startRow = 2): ScheduleItem[] {
       estimateMinutes: optionalNumber(cell(row, 5)),
       adjustedPriority: effectiveAdjustedPriority(optionalNumber(cell(row, 6)), optionalString(cell(row, 7))),
       delay: optionalString(cell(row, 7)),
+      unsnoozedPriority: optionalString(cell(row, 7)) ? optionalNumber(cell(row, 6)) : undefined,
+      move: status === "logged" || status === "cancelled" ? parseMove(cell(row, 13)) : undefined,
       actualMinutes: optionalNumber(cell(row, 8)),
       start: optionalTime(cell(row, 9)),
       stop: optionalTime(cell(row, 10)),
@@ -317,7 +320,7 @@ export function parseSchedule(rows: unknown[][], startRow = 2): ScheduleItem[] {
       taskId: optionalString(cell(row, 20))
     };
   }).filter((item, index) => item.task.trim().length > 0 &&
-    !(item.status === "cancelled" && cell(rows[index], 13) === "completed_early"));
+    !(item.status === "cancelled" && ["completed_early","move_undone"].includes(String(cell(rows[index], 13)))));
 }
 
 export function parseCaffeine(rows: unknown[][], startRow = 2): CaffeineEntry[] {

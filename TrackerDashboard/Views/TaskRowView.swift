@@ -7,6 +7,7 @@ struct TaskRowView: View {
     var compact = false
     var planLabel: String? = nil
     @State private var editing = false
+    @State private var choosingDay = false
     @State private var confirmingDelete = false
     @State private var activeAction: TaskRowAction?
     @State private var startedAtOverride: Date?
@@ -24,18 +25,24 @@ struct TaskRowView: View {
                     progressBackground(now: context.date)
                 }
         }
+        .disabled(sync.movingTask)
+        .sheet(isPresented: $choosingDay) { MoveDateSheet(task: task) }
         .sheet(isPresented: $editing) {
             EditTaskView(task: task)
         }
         .contextMenu {
             Button("Edit task", systemImage: "pencil") { editing = true }
-            Button("Snooze 2 hours", systemImage: "clock.arrow.circlepath") { Task { await sync.snoozeTask(task) } }
+            MoveChoices(task: task) { choosingDay = true }
             Button("Delete task", systemImage: "trash", role: .destructive) { confirmingDelete = true }
         }
         .confirmationDialog("Delete \(task.task)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete task", role: .destructive) { Task { await sync.deleteTask(task) } }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            Button {
+                Task { await sync.move(task, to: TaskDates.day(1)) }
+            } label: { Label("Tomorrow", systemImage: "sunrise") }
+            .tint(TrackerStyle.accent)
             Button {
                 Task { await sync.snoozeTask(task) }
             } label: {
@@ -59,6 +66,9 @@ struct TaskRowView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Edit task, notes and scheduling")
+#if os(macOS)
+            MoveMenu(task: task)
+#endif
             if task.readingProgress == nil || !isRunning { startStopButton }
             Button { trigger(.done) } label: {
                 Image(systemName: activeAction == .done ? "checkmark.circle.fill" : "checkmark.circle")
@@ -71,7 +81,7 @@ struct TaskRowView: View {
             ReadingMenu(task: task) {
                 Button(task.readingProgress == nil ? "Mark done" : "End session", systemImage: "checkmark") { trigger(.done) }
                 Button("Edit task", systemImage: "pencil") { editing = true }
-                Button("Snooze 2 hours", systemImage: "clock.arrow.circlepath") { Task { await sync.snoozeTask(task) } }
+                MoveChoices(task: task) { choosingDay = true }
                 Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
             }
             .disabled(activeAction != nil)

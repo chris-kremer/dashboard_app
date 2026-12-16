@@ -5,21 +5,7 @@ struct TasksView: View {
     @Environment(AppNavigation.self) private var navigation
     @State private var showingAddTask = false
     @State private var searchText = ""
-    @AppStorage("tracker.tasks.presentation") private var presentation = "projects"
-
-    private var trimmedSearchText: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var tasks: [ScheduleItem] {
-        let openTasks = sync.snapshot.todayOpenTasks
-        let query = trimmedSearchText
-        guard !query.isEmpty else { return openTasks }
-        return openTasks.filter { task in
-            [task.task, task.category, task.comment ?? "", task.lane ?? ""]
-                .contains { $0.localizedStandardContains(query) }
-        }
-    }
+    @AppStorage("tracker.tasks.presentation") private var presentation = "list"
 
     var body: some View {
         NavigationStack {
@@ -34,33 +20,8 @@ struct TasksView: View {
                 if presentation == "projects" {
                     ProjectsOverviewView()
                 } else {
-                List {
-                Section {
-                    TrackerSectionHeader(title: "Tasks", detail: "\(sync.snapshot.todayOpenTasks.count) open · \(TrackerTime.label(sync.snapshot.openEstimateMinutes)) estimated")
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                }
-                if tasks.isEmpty {
-                    EmptyStateView(
-                        title: trimmedSearchText.isEmpty
-                            ? "No open tasks"
-                            : "No matching tasks",
-                        systemImage: trimmedSearchText.isEmpty
-                            ? "checkmark.circle"
-                            : "magnifyingglass"
-                    )
-                } else {
-                    ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
-                        TaskRowView(task: task, rank: index + 1)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
-                            .listRowBackground(Color.clear)
-                    }
-                }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background(TrackerStyle.background)
-            .searchable(text: $searchText, prompt: "Search tasks")
+                    ScheduledTaskList(search: searchText)
+                        .searchable(text: $searchText, prompt: "Search tasks")
                 }
             }
             .background(TrackerStyle.background)

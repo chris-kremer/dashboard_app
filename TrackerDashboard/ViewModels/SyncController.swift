@@ -20,6 +20,7 @@ final class SyncController {
         didSet {
             if oldValue.date != snapshot.date || oldValue.schedule != snapshot.schedule || oldValue.openTasks != snapshot.openTasks ||
                 oldValue.completedEarlyKeys != snapshot.completedEarlyKeys {
+                plans.applyMoves(snapshot, history: projectCatalog.schedule)
                 planReminders?.refresh(self)
             }
         }
@@ -27,10 +28,21 @@ final class SyncController {
     var healthSleep: HealthSleepEntry?
     var syncState: SyncState
     var isRefreshing = false
-    var projectCatalog = ProjectCatalog()
+    private(set) var followThrough: FollowThrough?
+    var deferralCounts: [String: Int] { followThrough?.counts ?? [:] }
+    var projectCatalog = ProjectCatalog() {
+        didSet {
+            if oldValue.schedule != projectCatalog.schedule {
+                followThrough = FollowThrough(rows: projectCatalog.schedule, today: TaskDates.day(0))
+            }
+        }
+    }
     var projectsLoaded = false
     var projectError: String?
     var projectBusy = false
+    private var moveRevision = 0
+    private(set) var movingTask = false
+    var moveNotice: TaskMoveNotice?
     var readingError: String?
     private(set) var savingReadingRows: Set<Int> = []
     var projectToClose: TrackerProject?
@@ -72,6 +84,7 @@ final class SyncController {
         self.healthSleep = cachedSleep?.date == initialSnapshot.date ? cachedSleep : initialSnapshot.healthSleep
         self.syncState = cache.loadSyncState()
         self.localSleepScores = cache.loadSleepScores()
+        plans.applyMoves(initialSnapshot)
     }
 
     private(set) var planSyncError: String?
@@ -301,6 +314,9 @@ final class SyncController {
         plans = DayPlanBook(cache: cache, settings: settings)
         planReminders?.refresh(self)
         connectionGeneration += 1
+        movingTask = false
+        moveNotice = nil
+        moveRevision += 1
         readingError = nil
         savingReadingRows.removeAll()
         refreshGeneration += 1
@@ -1106,7 +1122,10 @@ final class SyncController {
         projectBusy = true
         defer { projectBusy = false }
         do {
-            acceptProjects(try await apiClient.fetchProjects())
+            let revision = moveRevision
+            let catalog = try await apiClient.fetchProjects()
+            guard revision == moveRevision else { return }
+            acceptProjects(catalog)
         } catch { projectError = error.localizedDescription }
     }
 
@@ -1123,6 +1142,8 @@ final class SyncController {
             } ?? projectToClose
         }
         projectCatalog = catalog
+        plans.applyMoves(snapshot, history: catalog.schedule)
+        planReminders?.refresh(self)
         projectsLoaded = true
         projectError = nil
     }
@@ -1421,5 +1442,77 @@ private extension SleepRequest {
         return row.sleepStart == sleepStart && row.actualWake == actualWake &&
             row.alarmTime == alarmTime && row.plannedWake == plannedWake &&
             sameMinutes(sleepHours, row.sleepHours) && sameMinutes(oversleptHours, row.oversleptHours)
+    }
+}
+
+struct TaskMoveNotice: Identifiable {
+    let id = UUID()
+    let message: String
+    let row: Int
+    let undo: MoveRequest?
+}
+
+extension SyncController {
+    func move(_ row: ScheduleItem, to date: String) async {
+        guard !movingTask else { return }
+        guard !row.runningForMove else {
+            moveNotice = TaskMoveNotice(message: "Pause the timer before moving this task.", row: row.rowNumber, undo: nil)
+            return
+        }
+        let committed = row.date == snapshot.date && plans.plan(for: row.date).saved.contains {
+            $0.kind == .task && row.planKeys.contains($0.sourceKey ?? "")
+        }
+        await submitMove(row: row.rowNumber, request: MoveRequest(row, to: date, committed: committed),
+                         minutes: row.remainingEstimateMinutes(at: Date()))
+    }
+
+    func undoMove(_ notice: TaskMoveNotice) async {
+        guard let request = notice.undo, moveNotice?.id == notice.id else { return }
+        await submitMove(row: notice.row, request: request, minutes: 0)
+    }
+
+    private func submitMove(row: Int, request: MoveRequest, minutes: Int) async {
+        guard !movingTask else { return }
+        let connection = connectionGeneration
+        movingTask = true
+        moveNotice = nil
+        defer { if connection == connectionGeneration { movingTask = false } }
+        do {
+            let receipt = try await apiClient.moveTask(rowNumber: row, request: request)
+            guard connection == connectionGeneration else { return }
+            guard receipt.source.rowNumber == row, receipt.source.task == request.task,
+                  request.undo ? receipt.source.move == nil : receipt.source.move?.id == request.id
+            else { throw APIError.invalidResponse }
+
+            // Invalidate reads started before this edit. Apply both sides of
+            // the receipt together so the list never shows two open copies.
+            refreshGeneration += 1
+            isRefreshing = false
+            moveRevision += 1
+            let rows = [receipt.source, receipt.next].compactMap { $0 }
+            let replaced = Set(rows.map(\.id) + [receipt.removed].compactMap { $0 })
+            var updated = snapshot
+            updated.schedule.removeAll { replaced.contains($0.id) }
+            updated.schedule += rows.filter { $0.date == updated.date }
+            updated.openTasks.removeAll { replaced.contains($0.id) }
+            updated.openTasks += rows.filter(\.isOpenDisplayTask)
+            projectCatalog.schedule = projectCatalog.schedule.filter { !replaced.contains($0.id) } + rows
+            sessionStarts[receipt.source.id] = nil
+            snapshot = updated
+            try? cache.saveSnapshot(updated)
+            reloadWidgets()
+            let detail = request.date == request.today && minutes > 0 ? " · \(TrackerTime.label(minutes)) freed" : ""
+            let message = request.undo ? "Move undone" :
+                (request.to == "drop" ? "Task dropped" : "Moved to \(TaskDates.label(request.to))") + detail
+            var reverse = request
+            reverse.undo = true
+            moveNotice = TaskMoveNotice(message: message, row: row, undo: request.undo ? nil : reverse)
+            Task { await refresh(includePlans: false) }
+        } catch {
+            guard connection == connectionGeneration else { return }
+            moveNotice = TaskMoveNotice(message: "Couldn’t confirm the change. Refresh and check this task.",
+                                        row: row, undo: nil)
+            Task { await refresh(includePlans: false) }
+        }
     }
 }

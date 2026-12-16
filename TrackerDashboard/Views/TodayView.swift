@@ -68,6 +68,7 @@ struct TodayView: View {
                             .font(.title.weight(.semibold)).foregroundStyle(TrackerStyle.ink)
                         QuickEntryBar { entry = $0 }
                     }
+                    EveningReviewLink()
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 28) {
                             VStack(alignment: .leading, spacing: 24) {

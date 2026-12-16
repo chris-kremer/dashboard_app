@@ -1122,6 +1122,58 @@ struct LocalTestStoreTests {
         print("Private time and free time gap logging, coverage, timeline and widget checks passed")
     }
 
+    @MainActor static func testMoves(_ api: TrackerAPIClient, book: DayPlanBook) async throws {
+        let today = TaskDates.day(0), tomorrow = TaskDates.day(1)
+        let now = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3600)
+        let task = try await api.createTask(CreateTaskRequest(date: today, task: "Test reschedule", category: "Work",
+            priority: 8, estimateMinutes: 45, start: "09:00", stop: "09:10", status: .inProgress))
+        let plan = book.plan(for: today)
+        var block = PlanBlock.task(task, now: now)
+        block.start = 1000
+        plan.put(block)
+        try plan.save()
+        let input = MoveRequest(task, to: tomorrow, committed: true)
+        let receipt = try await api.moveTask(rowNumber: task.rowNumber, request: input)
+        let next = receipt.next!
+        let retry = try await api.moveTask(rowNumber: task.rowNumber, request: input)
+        check(retry.next == next && next.taskId == task.taskId, "A retried move has one stable destination")
+        let updated = try await api.fetchSnapshot(date: today)
+        let moved = updated.schedule.first { $0.id == task.id }!
+        check(moved.status == .logged && moved.start == task.start && moved.stop == task.stop && next.start == nil,
+              "Stopped time remains today only")
+        check(!updated.todayOpenTasks.contains { $0.taskId == task.taskId }, "Moved task disappears from Today")
+        check(TaskHorizon.sections(updated.openTasks, now: now)[.tomorrow] == [next], "Tomorrow gets a single copy")
+        book.applyMoves(updated)
+        check(plan.saved.isEmpty && plan.blocks.isEmpty && !plan.changed, "Hidden plan slots free time without creating a draft")
+        check(PlanReminder.upcoming([today:[block]], rows:updated.coverageSchedule, now:now).isEmpty,
+              "Moved task has no remaining reminder today")
+        let analysis = CoverageGapAnalyzer(date: today, schedule:[moved], freeTime:[], healthSleep:nil, manualSleep:nil, now:now)
+        let score = DayScore(coverage:analysis,sleepScore:nil)
+        check(score.totalPriority == 8 && score.completedPriority == 0 && analysis.loggedMinutes == 10,
+              "Planned weight and partial time remain on the original day")
+        let catalog = try await api.fetchProjects()
+        check(catalog.activeTasks(projectId:nil,on:today).contains(next), "Moved task remains visible in projects")
+        let stats = FollowThrough(rows:catalog.schedule,today:today)
+        check(stats.counts[task.logicalTaskKey] == 1, "Move counted once")
+        var undo = input
+        undo.undo = true
+        _ = try await api.moveTask(rowNumber: task.rowNumber, request: undo)
+        let restored = try await api.fetchSnapshot(date: today)
+        book.applyMoves(restored)
+        check(plan.saved == [block] && restored.todayOpenTasks.contains(task) && !restored.openTasks.contains(next),
+              "Undo restores the planned block and paused task")
+        let someday = try await api.moveTask(rowNumber:task.rowNumber, request:MoveRequest(task,to:"someday",committed:false))
+        let undated = someday.next!
+        check(TaskHorizon.sections([undated], now:now)[.someday] == [undated], "Someday is undated")
+        let later = try await api.moveTask(rowNumber:undated.rowNumber, request:MoveRequest(undated,to:today,committed:false))
+        check(later.next?.taskId == task.taskId && later.next?.date == today, "Bring to today keeps identity")
+        let unplanned = CoverageGapAnalyzer(date:today,schedule:[someday.source],freeTime:[],healthSleep:nil,manualSleep:nil,now:now)
+        check(DayScore(coverage:unplanned,sleepScore:nil).totalPriority == 0, "Unplanned work can be deferred freely")
+        let monday = Date.trackerDateFormatter.date(from: "2026-12-21")!
+        check(TaskDates.monday(after:monday) == "2026-12-28", "Next Monday always advances")
+        print("Rescheduling, Undo, score, reminders, saved plans, project membership and Someday passed")
+    }
+
     @MainActor static func testWatch(_ api: TrackerAPIClient) async throws {
         let start = Calendar.current.startOfDay(for: Date())
         let date = Date.trackerDateFormatter.string(from: start)
@@ -1198,6 +1250,9 @@ struct LocalTestStoreTests {
         check(!lockedOwner.usesLocalTestData, "Temporary Keychain unavailability cannot change mode")
         let api = TrackerAPIClient(session: session, settings: settings, testStore: store)
         let date = Date.trackerDateFormatter.string(from: Date())
+        try await testMoves(TrackerAPIClient(session: session, settings: settings,
+            testStore: LocalTestStore(directory: directory.appendingPathComponent("moves"))),
+            book: DayPlanBook(cache: SharedCache(directory: directory.appendingPathComponent("moveplan")), settings: settings))
         try await testWatch(TrackerAPIClient(session: session, settings: settings,
             testStore: LocalTestStore(directory: directory.appendingPathComponent("watch"))))
         try await testGapActivities(api: TrackerAPIClient(session: session, settings: settings,

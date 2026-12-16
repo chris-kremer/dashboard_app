@@ -27,7 +27,8 @@ struct PlanReminder: Equatable {
         let calendar = Calendar(identifier: .gregorian)
         var finished = Set(completedEarlyKeys)
         var running = Set<String>()
-        for row in rows where row.date == today {
+        let moved = ScheduleItem.movedKeys(in: rows, on: today)
+        for row in rows where row.date == today && row.move == nil {
             if row.status == .done || row.status == .cancelled {
                 finished.insert(PlanBlock.taskKey(row))
             } else if row.status == .inProgress && row.stop == nil {
@@ -38,7 +39,7 @@ struct PlanReminder: Equatable {
         for (day, blocks) in days where day >= today {
             guard let midnight = Date.trackerDateFormatter.date(from: day) else { continue }
             for block in blocks where block.kind == .task && block.valid {
-                if let key = block.sourceKey, finished.contains(key) || (day == today && running.contains(key)) { continue }
+                if let key = block.sourceKey, finished.contains(key) || (day == today && (running.contains(key) || moved.contains(key))) { continue }
                 guard let date = calendar.date(bySettingHour: block.start / 60, minute: block.start % 60,
                                                second: 0, of: midnight, matchingPolicy: .strict),
                       calendar.isDate(date, inSameDayAs: midnight), date > now else { continue }

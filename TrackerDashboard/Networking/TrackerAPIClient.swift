@@ -90,6 +90,10 @@ actor TrackerAPIClient {
         try await sendJSON(patch, method: "PATCH", path: "tasks/\(rowNumber)", responseType: ScheduleItem.self)
     }
 
+    func moveTask(rowNumber: Int, request: MoveRequest) async throws -> MoveReceipt {
+        try await sendJSON(request, method: "POST", path: "tasks/\(rowNumber)/move", responseType: MoveReceipt.self)
+    }
+
     func resumeWatchTask(_ row: ScheduleItem, at now: Date) async throws -> ScheduleItem {
         let input = WorkAheadRequest(row, at: now)
         let result = try await sendJSON(input, method: "POST", path: "tasks/\(row.rowNumber)/resume",

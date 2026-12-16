@@ -172,6 +172,53 @@ final class LocalTestStore {
                 throw APIError.httpStatus(404, "Test task not found")
             }
             var task = database.tasks[index]
+            if method == "POST", components.count == 3, components[2] == "move" {
+                let input = try decode(MoveRequest.self)
+                let conflict = APIError.httpStatus(409, "Task changed. Refresh first.")
+                guard input.today == TaskDates.day(0), input.date == task.date, input.task == task.task,
+                      task.start == input.start, task.stop == input.stop, !task.runningForMove,
+                      input.to != task.date, task.date >= input.today,
+                      input.to == "someday" || input.to == "drop" ||
+                        (input.to >= input.today && Date.trackerDateFormatter.date(from: input.to) != nil)
+                else { throw conflict }
+                let others = database.tasks.filter { $0.taskId != nil && $0.taskId == task.taskId &&
+                    $0.id != task.id && $0.date >= input.today && $0.isOpenDisplayTask }
+                if let move = task.move, move.id == input.id, move.to == input.to {
+                    let next = others.first
+                    guard others.count == (input.to == "drop" ? 0 : 1),
+                          next == nil || (next?.date == move.to && next?.start == nil && next?.stop == nil &&
+                            (move.reused == true || next?.sourceId == input.id)) else { throw conflict }
+                    if !input.undo { return try TrackerJSON.encoder.encode(MoveReceipt(source: task, next: next)) }
+                    if let next, move.reused != true {
+                        guard next.task == task.task, next.comment == task.comment, next.delay == nil,
+                              next.estimateMinutes == task.estimateMinutes, next.priority == task.priority else { throw conflict }
+                    }
+                    task.status = move.previous
+                    task.move = nil
+                    database.tasks[index] = task
+                    if let next, move.reused != true { database.tasks.removeAll { $0.id == next.id } }
+                    return try TrackerJSON.encoder.encode(MoveReceipt(source: task, next: move.reused == true ? next : nil,
+                        removed: move.reused == true ? nil : next?.id))
+                }
+                let reuse = task.originalScheduleDate == input.to && others.count == 1 && others[0].date == input.to
+                guard !input.undo, task.isOpenDisplayTask, input.taskId == task.taskId, others.isEmpty || reuse else { throw conflict }
+                task.taskId = task.taskId ?? UUID().uuidString
+                task.move = TaskMove(id: input.id, on: input.today, to: input.to, previous: task.status,
+                    weight: input.committed && task.date == input.today ? task.adjustedPriority : nil, reused: reuse)
+                task.status = task.start == nil ? .cancelled : .logged
+                database.tasks[index] = task
+                var next = others.first
+                if !reuse && input.to != "drop" {
+                    let created = makeTask(CreateTaskRequest(date: input.to, task: task.task, category: task.category,
+                        comment: task.comment, priority: task.priority, estimateMinutes: task.estimateMinutes,
+                        source: "rescheduled", sourceId: input.id, taskId: task.taskId), row: database.nextRow)
+                    database.tasks.append(created)
+                    database.nextRow += 1
+                    next = created
+                }
+                return try TrackerJSON.encoder.encode(MoveReceipt(source: task, next: next))
+            }
+            guard task.move == nil else { throw APIError.httpStatus(409, "Task moved") }
             if method == "POST", components.count == 3, ["work-ahead", "resume"].contains(components[2]) {
                 let resume = components[2] == "resume"
                 let input = try decode(WorkAheadRequest.self)
@@ -180,7 +227,7 @@ final class LocalTestStore {
                 guard input.today == today, input.date == task.date, input.task == task.task,
                       input.taskId == task.taskId, TrackerTime.minute(input.start) != nil else { throw conflict }
                 if resume && (task.date != today || task.start == nil || task.stop == nil) { throw conflict }
-                if let id = task.taskId, let current = database.tasks.last(where: { $0.taskId == id && $0.date == today }),
+                if let id = task.taskId, let current = database.tasks.last(where: { $0.taskId == id && $0.date == today && $0.move == nil }),
                    current.id != task.id {
                     guard resume || current.originalScheduleDate != nil, current.status == .inProgress, current.stop == nil else { throw conflict }
                     return try TrackerJSON.encoder.encode(current)

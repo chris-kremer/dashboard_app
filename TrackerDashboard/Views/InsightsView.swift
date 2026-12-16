@@ -228,6 +228,7 @@ struct InsightsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 TrackerSectionHeader(title: "Insights", detail: sync.snapshot.date)
                 highlights
+                FollowThroughCard()
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 24) {
                         VStack(alignment: .leading, spacing: 20) { productiveOverview }

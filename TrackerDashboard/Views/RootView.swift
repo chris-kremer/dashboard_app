@@ -87,6 +87,7 @@ struct RootView: View {
 #endif
         }
         .environment(navigation)
+        .overlay(alignment: .bottom) { MoveFeedback() }
         .onOpenURL { url in
             if url.scheme == "trackerdashboard", let host = url.host,
                ["today", "tasks", "planner", "timeline", "insights"].contains(host), let section = TrackerSection(rawValue: host) {

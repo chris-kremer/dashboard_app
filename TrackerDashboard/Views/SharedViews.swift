@@ -31,6 +31,7 @@ struct TaskRowDetails: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            DeferralLabel(task: task)
             if !compact, let path = sync.projectCatalog.path(for: task) {
                 Text(path)
                     .font(.caption2)

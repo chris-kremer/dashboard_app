@@ -169,7 +169,7 @@ private struct ProjectSummaryCard: View {
                     .padding(.bottom, 2)
                     .background(TrackerStyle.background, in: RoundedRectangle(cornerRadius: 14))
                 } else {
-                    Text(tasks.first.map { "Next task \($0.date)" } ?? "No actionable tasks")
+                    Text(tasks.first.map { "Next task · \(TaskDates.label($0.date))" } ?? "No actionable tasks")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -502,12 +502,13 @@ private struct ProjectBranch: View {
                             Button { future = task } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(task.task).font(.subheadline.weight(.semibold))
-                                    Label("\(task.date) · \(TrackerTime.label(task.sessionEstimateMinutes ?? 0))",
+                                    Label("\(TaskDates.label(task.date)) · \(TrackerTime.label(task.sessionEstimateMinutes ?? 0))",
                                           systemImage: "calendar").font(.caption).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                                     .padding(.horizontal, 4).contentShape(Rectangle())
                             }.buttonStyle(.plain)
-                            if !closed && task.date > today && task.status == .open &&
+                            if !closed { MoveMenu(task: task) }
+                            if !closed && !task.isSomeday && task.date > today && task.status == .open &&
                                 task.start == nil && task.stop == nil && (task.actualMinutes ?? 0) == 0 {
                                 Button {
                                     Task { await sync.startTask(task) }

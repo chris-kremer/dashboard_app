@@ -215,7 +215,7 @@ final class DayPlan {
             else { verificationIssue = "The server didn’t return this saved day. Your local copy is intact." }
             return
         }
-        guard remote.revision == revision, remote.blocks.sorted(by: PlanBlock.ordered) == saved else {
+        guard remote.revision == revision, remote.blocks.sorted(by: PlanBlock.ordered) == storedPlan else {
             verificationIssue = "The server returned a different version. Your local copy is intact."
             return
         }
@@ -233,8 +233,17 @@ final class DayPlan {
     }
 
     private let file: URL?
-    private(set) var saved: [PlanBlock] = []
-    private(set) var blocks: [PlanBlock] = []
+    // Keep sync payloads and in-progress edits intact. A move hides its
+    // old block immediately and Undo can reveal the original slot again.
+    fileprivate var movedKeys = Set<String>()
+    fileprivate var storedPlan: [PlanBlock] = []
+    private var draft: [PlanBlock] = []
+    private func visible(_ values: [PlanBlock]) -> [PlanBlock] {
+        guard !movedKeys.isEmpty else { return values }
+        return values.filter { $0.kind != .task || !movedKeys.contains($0.sourceKey ?? "") }
+    }
+    var saved: [PlanBlock] { visible(storedPlan) }
+    var blocks: [PlanBlock] { visible(draft) }
     private(set) var loadFailed = false
     private var undoStack: [[PlanBlock]] = []
     var changed: Bool { blocks != saved }
@@ -258,8 +267,8 @@ final class DayPlan {
                 pending = !data.isEmpty
             }
             guard data.allSatisfy(\.valid), Set(data.map(\.id)).count == data.count else { loadFailed = true; return }
-            saved = data.sorted(by: PlanBlock.ordered)
-            blocks = saved
+            storedPlan = data.sorted(by: PlanBlock.ordered)
+            draft = storedPlan
         } catch { loadFailed = true }
     }
 
@@ -290,7 +299,7 @@ final class DayPlan {
         guard sorted != blocks, !loadFailed else { return }
         undoStack.append(blocks)
         if undoStack.count > 50 { undoStack.removeFirst() }
-        blocks = sorted
+        draft = sorted
     }
 
     func put(_ block: PlanBlock) {
@@ -320,7 +329,7 @@ final class DayPlan {
     }
 
     func remove(_ id: UUID) { replace(blocks.filter { $0.id != id }) }
-    func undo() { if let previous = undoStack.popLast() { blocks = previous } }
+    func undo() { if let previous = undoStack.popLast() { draft = previous } }
     func revert() { replace(saved) }
 
     private func persist(_ next: [PlanBlock], revision: Int, pending: Bool) throws {
@@ -330,7 +339,7 @@ final class DayPlan {
         try data.write(to: file, options: .atomic)
         self.revision = revision
         self.pending = pending
-        saved = next
+        storedPlan = next
         conflict = nil
         verifiedAt = nil
         verificationIssue = nil
@@ -346,7 +355,7 @@ final class DayPlan {
     func acknowledge(_ record: PlanRecord, sent: PlanRecord) throws {
         guard record.valid, record.date == sent.date, record.blocks == sent.blocks,
               record.revision > sent.revision, revision == sent.revision else { throw APIError.invalidResponse }
-        try persist(saved, revision: record.revision, pending: saved != sent.blocks)
+        try persist(storedPlan, revision: record.revision, pending: storedPlan != sent.blocks)
     }
 
     @discardableResult
@@ -356,12 +365,12 @@ final class DayPlan {
         let incoming = record.blocks.sorted(by: PlanBlock.ordered)
         if record.revision == revision {
             // A pending local save is expected to differ from its base.
-            if !pending && incoming != saved { conflict = record }
+            if !pending && incoming != storedPlan { conflict = record }
             return false
         }
-        if incoming == saved {
+        if incoming == storedPlan {
             // Covers a lost response after a successful write.
-            try persist(saved, revision: record.revision, pending: false)
+            try persist(storedPlan, revision: record.revision, pending: false)
         } else if pending {
             conflict = record
             return false
@@ -372,7 +381,7 @@ final class DayPlan {
             try persist(incoming, revision: record.revision, pending: false)
             if keepDraft { conflict = record }
             else {
-                blocks = saved
+                draft = storedPlan
                 undoStack.removeAll()
             }
         }
@@ -383,7 +392,7 @@ final class DayPlan {
         guard let conflict else { return }
         let next = useRemote ? conflict.blocks.sorted(by: PlanBlock.ordered) : blocks
         try persist(next, revision: conflict.revision, pending: !useRemote)
-        blocks = saved
+        draft = storedPlan
         undoStack.removeAll()
     }
 }
@@ -397,8 +406,21 @@ final class DayPlanBook {
     var pendingWrites: [PlanRecord] {
         plans.compactMap { day, plan in
             guard plan.pending, !plan.loadFailed, plan.conflict == nil else { return nil }
-            return PlanRecord(date: day, revision: plan.revision, blocks: plan.saved)
+            return PlanRecord(date: day, revision: plan.revision, blocks: plan.storedPlan)
         }.sorted { $0.date < $1.date }
+    }
+
+    func applyMoves(_ snapshot: TrackerSnapshot, history: [ScheduleItem] = []) {
+        let today = snapshot.date
+        let rows = snapshot.coverageSchedule
+        let days = Set(history.filter { $0.date > today && $0.move != nil && !$0.isSomeday }.map(\.date))
+            .union(plans.keys.filter { $0 > today && plans[$0]?.movedKeys.isEmpty == false })
+        for day in days {
+            let updated = ScheduleItem.movedKeys(in: history, on: day)
+            if plan(for: day).movedKeys != updated { plan(for: day).movedKeys = updated }
+        }
+        let updated = ScheduleItem.movedKeys(in: rows, on: today)
+        if plan(for: today).movedKeys != updated { plan(for: today).movedKeys = updated }
     }
 
     /// Reconcile even the dates absent from a successful index response.

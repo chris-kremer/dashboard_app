@@ -58,7 +58,17 @@ struct DayScore: Equatable {
             let today = Date.trackerDateFormatter.string(from: coverage.now)
             guard day <= today else { return }
             let end = coverage.coverageEndMinute
-            for row in coverage.schedule where row.date == day && row.status != .cancelled {
+            for row in coverage.schedule where row.date == day {
+                if let move = row.move {
+                    if let weight = move.weight {
+                        weights[row.logicalTaskKey] = max(weights[row.logicalTaskKey] ?? 0, weight)
+                    }
+                    // Keep actual exercise credit only for a recorded interval.
+                    if row.start != nil, row.stop != nil, (row.actualMinutes ?? 0) > 0,
+                       DayScore.isWorkout(row.category) { workout = true }
+                    continue
+                }
+                guard row.status != .cancelled else { continue }
                 guard !row.task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 let elapsed = day < today || (TrackerTime.minute(row.stop ?? "") ?? 0) <= end
                 let sport = row.source == "healthkit-workout" || DayScore.isWorkout(row.category)

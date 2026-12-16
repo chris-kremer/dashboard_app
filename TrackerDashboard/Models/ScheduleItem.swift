@@ -27,6 +27,7 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     /// Stable across daily rollover copies and separate work intervals.
     var taskId: String? = nil
     var readingProgress: ReadingProgress? = nil
+    var move: TaskMove? = nil
 
     enum CodingKeys: String, CodingKey {
         case id = "rowId"
@@ -51,6 +52,7 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
         case importedAt
         case taskId
         case readingProgress
+        case move
     }
 }
 
@@ -237,3 +239,82 @@ struct TaskLiveActivityAttributes: ActivityAttributes {
     }
 }
 #endif
+
+/// A dated decision on the old row. Work intervals always stay on their actual day.
+struct TaskMove: Codable, Equatable {
+    let id: String
+    let on: String
+    let to: String
+    let previous: TaskStatus
+    var weight: Int?
+    var reused: Bool?
+}
+
+struct MoveRequest: Codable, Identifiable {
+    var id = UUID().uuidString
+    let today: String
+    let task: String
+    let date: String
+    let taskId: String?
+    let start: String?
+    let stop: String?
+    let to: String
+    let committed: Bool
+    var undo = false
+
+    init(_ row: ScheduleItem, to: String, committed: Bool, now: Date = Date()) {
+        today = Date.trackerDateFormatter.string(from: now)
+        task = row.task
+        date = row.date
+        taskId = row.taskId
+        start = row.start
+        stop = row.stop
+        self.to = to
+        self.committed = committed
+    }
+}
+
+struct MoveReceipt: Codable {
+    let source: ScheduleItem
+    var next: ScheduleItem?
+    var removed: String?
+}
+
+enum TaskDates {
+    static func day(_ offset: Int, from now: Date = Date()) -> String {
+        Date.trackerDateFormatter.string(from: Calendar.current.date(byAdding: .day, value: offset, to: now) ?? now)
+    }
+
+    static func monday(after now: Date = Date()) -> String {
+        day(7 - (Calendar.current.component(.weekday, from: now) + 5) % 7, from: now)
+    }
+
+    static func label(_ value: String) -> String {
+        if value == "someday" { return "Someday" }
+        if value == day(0) { return "Today" }
+        if value == day(1) { return "Tomorrow" }
+        return Date.trackerDateFormatter.date(from: value)?.formatted(.dateTime.weekday().month().day()) ?? value
+    }
+}
+
+extension ScheduleItem {
+    var isSomeday: Bool { date == "someday" }
+    var runningForMove: Bool { start != nil && stop == nil }
+    var isDropped: Bool { move?.to == "drop" }
+    var wasDeferred: Bool {
+        guard let move, !isSomeday, !isDropped else { return false }
+        return move.to > date
+    }
+    var planKeys: Set<String> { [logicalTaskKey, "row:" + id] }
+
+    static func movedKeys(in rows: [ScheduleItem], on day: String) -> Set<String> {
+        var hidden = Set<String>()
+        for item in rows where item.date == day && item.move != nil {
+            hidden.formUnion(item.planKeys)
+        }
+        for item in rows where item.date == day && item.move == nil && (item.isOpenDisplayTask || item.status == .done) {
+            hidden.subtract(item.planKeys)
+        }
+        return hidden
+    }
+}

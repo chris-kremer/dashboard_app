@@ -128,6 +128,7 @@ struct MacRootView: View {
             }
         }
         .environment(navigation)
+        .overlay(alignment: .bottom) { MoveFeedback() }
         .tint(TrackerStyle.accent)
         .background(TrackerStyle.background)
         .readingSaveAlert()

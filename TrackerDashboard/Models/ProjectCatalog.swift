@@ -66,7 +66,13 @@ struct ProjectCatalog: Codable, Equatable {
 
     /// Row IDs identify intervals. Stable IDs identify logical tasks. Never merge titles.
     func representatives(on today: String) -> [ScheduleItem] {
-        Dictionary(grouping: schedule.filter { !$0.isTimeOnlyLog }, by: { $0.taskId ?? $0.id }).values.compactMap { rows in
+        Dictionary(grouping: schedule.filter { !$0.isTimeOnlyLog }, by: { $0.taskId ?? $0.id }).values.compactMap { group in
+            // A prior paused interval should not mask the moved continuation.
+            let movedDates = Set(group.compactMap { $0.move != nil ? $0.date : nil })
+            let rows = group.filter {
+                if $0.isDropped { return true }
+                return $0.move == nil && !($0.status == .logged && movedDates.contains($0.date))
+            }
             let current = rows.filter { $0.date == today }
             if !current.isEmpty { return current.max { $0.rowNumber < $1.rowNumber } }
             let future = rows.filter { $0.date > today }.sorted {
@@ -105,7 +111,7 @@ struct ProjectCatalog: Codable, Equatable {
         return members.allSatisfy { m in
             if m.resolution != nil { return true }
             guard let task = reps.first(where: { $0.taskId == m.taskId }) else { return false }
-            return task.status == .done || task.status == .cancelled
+            return task.status == .done || task.status == .cancelled || task.isDropped
         }
     }
 
@@ -144,7 +150,7 @@ struct ProjectWorkloadSummary {
         return "\(tasks.count) open · ~\(TrackerTime.label(minutes)) \(upcoming.isEmpty ? "remaining" : "total remaining")"
     }
 
-    private var upcoming: [ScheduleItem] { tasks.filter { $0.date > today } }
+    private var upcoming: [ScheduleItem] { tasks.filter { $0.date > today && !$0.isSomeday } }
 
     var upcomingDetail: String? {
         guard !upcoming.isEmpty else { return nil }
@@ -210,5 +216,56 @@ struct ProjectOutline {
         self.group = group
         self.direct = direct
         self.children = children
+    }
+}
+
+enum TaskHorizon: String, CaseIterable {
+    case tomorrow = "Tomorrow"
+    case week = "Later this week"
+    case later = "Later"
+    case someday = "Someday"
+
+    static func sections(_ rows: [ScheduleItem], now: Date) -> [Self: [ScheduleItem]] {
+        let today = TaskDates.day(0, from: now)
+        let tomorrow = TaskDates.day(1, from: now)
+        let monday = TaskDates.monday(after: now)
+        let unique = ProjectCatalog(schedule: rows.filter { $0.isOpenDisplayTask && $0.date >= today })
+            .representatives(on: today).filter { $0.isSomeday || ($0.date > today && $0.date.count == 10) }
+            .sorted(by: ProjectCatalog.priorityOrder)
+        return Dictionary(grouping: unique) { task in
+            if task.isSomeday { return .someday }
+            if task.date == tomorrow { return .tomorrow }
+            return task.date < monday ? .week : .later
+        }
+    }
+}
+
+struct FollowThrough {
+    var onTime = 0
+    var completed = 0
+    var delayDays = 0
+    var mostMoved: [(title: String, count: Int)] = []
+    var counts: [String: Int] = [:]
+    var average: Double { completed == 0 ? 0 : Double(delayDays) / Double(completed) }
+
+    init(rows: [ScheduleItem], today: String) {
+        let groups = Dictionary(grouping: rows.filter { !$0.isTimeOnlyLog }, by: \.logicalTaskKey)
+        for (key, group) in groups {
+            let count = group.filter(\.wasDeferred).count
+            if count > 0, let latest = group.max(by: { $0.rowNumber < $1.rowNumber }) {
+                counts[key] = count
+                mostMoved.append((latest.task, count))
+            }
+            guard let done = group.filter({ $0.status == .done && $0.date <= today }).min(by: { $0.date < $1.date }),
+                  let first = group.filter({ !$0.isSomeday && ($0.status != .cancelled || $0.move != nil) })
+                    .min(by: { $0.rowNumber < $1.rowNumber }),
+                  let original = Date.trackerDateFormatter.date(from: first.originalScheduleDate ?? first.date),
+                  let end = Date.trackerDateFormatter.date(from: done.date) else { continue }
+            let delay = Calendar.current.dateComponents([.day], from: original, to: end).day ?? 0
+            if delay <= 0 { onTime += 1 }
+            delayDays += max(0, delay)
+            completed += 1
+        }
+        mostMoved.sort { $0.count == $1.count ? $0.title < $1.title : $0.count > $1.count }
     }
 }

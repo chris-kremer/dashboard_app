@@ -70,6 +70,7 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     Text(Date.now, format: .dateTime.weekday(.wide).day().month(.wide))
                         .font(.title.weight(.semibold)).foregroundStyle(TrackerStyle.ink)
+                    EveningReviewLink()
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 28) {
                             VStack(alignment: .leading, spacing: 24) {

@@ -6,52 +6,9 @@ struct TasksView: View {
     @State private var showingAddTask = false
     @State private var searchText = ""
 
-    private var trimmedSearchText: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var tasks: [ScheduleItem] {
-        let openTasks = sync.snapshot.todayOpenTasks
-        let query = trimmedSearchText
-        guard !query.isEmpty else { return openTasks }
-        return openTasks.filter { task in
-            [task.task, task.category, task.comment ?? "", task.lane ?? ""]
-                .contains { $0.localizedStandardContains(query) }
-        }
-    }
-
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    SwiftUI.TimelineView(.everyMinute) { context in
-                        let remaining = tasks.reduce(0) { $0 + $1.remainingEstimateMinutes(at: context.date) }
-                        TrackerSectionHeader(title: "Tasks", detail: "\(tasks.count) open · \(TrackerTime.label(remaining)) remaining")
-                    }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                }
-                if tasks.isEmpty {
-                    EmptyStateView(
-                        title: trimmedSearchText.isEmpty
-                            ? "No open tasks"
-                            : "No matching tasks",
-                        systemImage: trimmedSearchText.isEmpty
-                            ? "checkmark.circle"
-                            : "magnifyingglass"
-                    )
-                } else {
-                    ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
-                        TaskRowView(task: task, rank: index + 1)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
-                            .listRowBackground(Color.clear)
-                    }
-                }
-            }
-            .listStyle(.plain)
-            .trackerContentWidth(1000)
-            .scrollContentBackground(.hidden)
-            .background(TrackerStyle.background)
+            ScheduledTaskList(search: searchText)
             .searchable(text: $searchText, prompt: "Search tasks")
             .navigationTitle("Tasks")
             .trackerInlineNavigationTitle()

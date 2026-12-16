@@ -4,6 +4,8 @@ extension WatchDay {
     static func make(_ snapshot: TrackerSnapshot, plan: [PlanBlock], demo: Bool, now: Date,
                      media: [FreeTimeEntry] = []) -> Self {
         let today = snapshot.date
+        let moved = ScheduleItem.movedKeys(in: snapshot.coverageSchedule, on: today)
+        let plan = plan.filter { $0.kind != .task || !moved.contains($0.sourceKey ?? "") }
         let saved = SavedTaskPlan(day: today, blocks: plan)
         let rows = ProjectCatalog(schedule: snapshot.coverageSchedule.filter { $0.date == today })
             .representatives(on: today)

@@ -81,6 +81,17 @@ it("keeps actual work separate, retries safely, and closes only the matching fut
   expect(batches).toBe(5);
 });
 
+it("resumes a paused ordinary Watch task once and keeps the first interval", async () => {
+  rows[0] = Object.assign(plan(), {0:today,9:"08:00",10:"08:20",11:"in_progress"});
+  const input = {...start, date:today};
+  const calls = await Promise.all([1,2].map(() => send("/tasks/2/resume",input)));
+  for (const r of calls) expect(await r.json()).toMatchObject({rowNumber:4,start:"09:00",source:"watch_resume",taskId:"stable"});
+  expect(rows[0].slice(9,12)).toEqual(["08:00","08:20","logged"]);
+  expect(batches).toBe(1);
+  expect((await send("/tasks/3/resume",start)).status).toBe(409);
+  expect(batches).toBe(1);
+});
+
 it("safely assigns a legacy ID and leaves planned fields on the original", async () => {
   rows[0][20] = "";
   const result = await send("/tasks/2/work-ahead",{...start,taskId:undefined});

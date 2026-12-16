@@ -117,7 +117,7 @@ export class ProjectCoordinator {
 
   // Serialized with every other schedule mutation. Resolve against live Sheet
   // rows so simultaneous starts and retries after a lost response reuse one row.
-  private async workAhead(document: ProjectDocument, n: number, body: any): Promise<Response> {
+  private async startInterval(document: ProjectDocument, n: number, body: any, resumeOnly: boolean): Promise<Response> {
     const {today} = readingClock(this.env.TIME_ZONE ?? "Europe/Berlin");
     const conflict = () => Response.json({error:"This task changed. Refresh before starting it."}, {status:409});
     if (body.today !== today || typeof body.start !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(body.start)) return conflict();
@@ -125,7 +125,8 @@ export class ProjectCoordinator {
     const task = rows.find(r => r.rowNumber === n);
     if (!task || task.date !== body.date || task.task !== body.task || task.taskId !== body.taskId ||
         document.memberships.some(m => m.taskId === task.taskId && m.resolution)) return conflict();
-    const resume = task.date === today && task.source === "work_ahead" && !!task.start && !!task.stop;
+    const resume = task.date === today && !!task.start && !!task.stop;
+    if (resumeOnly ? !resume : resume && task.source !== "work_ahead") return conflict();
     if (!resume && !(task.date > today && validSleepDate(task.date) && task.status === "open" &&
                      !task.start && !task.stop && !task.actualMinutes)) return conflict();
     if (task.taskId && rows.some(r => r.taskId === task.taskId && r.date < today &&
@@ -133,12 +134,12 @@ export class ProjectCoordinator {
     const current = task.taskId ? rows.filter(r => r.taskId === task.taskId && r.date === today)
       .sort((a,b) => b.rowNumber - a.rowNumber)[0] : undefined;
     if (current && current !== task) {
-      if (current.source !== "work_ahead" || current.status !== "in_progress" || current.stop) return conflict();
+      if ((!resumeOnly && current.source !== "work_ahead") || current.status !== "in_progress" || !current.start || current.stop) return conflict();
       return Response.json(current);
     }
     const related: SheetWrite[] = [];
     if (resume) {
-      if (!task.taskId || task.status !== "in_progress" || body.start < task.stop!) return conflict();
+      if (task.status !== "in_progress" || body.start < task.stop!) return conflict();
       related.push(...buildTaskPatchValues(n, {status:"logged"}));
     }
     const taskId = task.taskId || crypto.randomUUID();
@@ -148,7 +149,8 @@ export class ProjectCoordinator {
     const created = await appendTask(this.env, {
       taskId, date:today, task:literal(task.task), category:literal(task.category), comment:literal(task.comment),
       priority:task.priority, estimateMinutes:task.estimateMinutes, start:body.start, status:"in_progress",
-      source:"work_ahead", sourceId:resume ? task.sourceId : task.date + "/" + task.rowId
+      source:resume && task.source !== "work_ahead" ? "watch_resume" : "work_ahead",
+      sourceId:resume ? (task.source === "work_ahead" ? task.sourceId : task.rowId) : task.date + "/" + task.rowId
     }, undefined, related);
     const refreshed = await this.afterTaskWrite(document);
     return Response.json(refreshed.find(r => r.rowId === created.rowId) ?? created, {status:201});
@@ -247,8 +249,10 @@ export class ProjectCoordinator {
           const schedule = await this.afterTaskWrite(document);
           return response(schedule.find(r => r.rowId === row.rowId) ?? row, 201);
         }
-        const ahead = path.match(/^\/tasks\/(\d+)\/work-ahead$/);
-        if (ahead && request.method === "POST") return await this.workAhead(document, Number(ahead[1]), await request.json());
+        const interval = path.match(/^\/tasks\/(\d+)\/(work-ahead|resume)$/);
+        if (interval && request.method === "POST") {
+          return await this.startInterval(document, Number(interval[1]), await request.json(), interval[2] === "resume");
+        }
         const task = path.match(/^\/tasks\/(\d+)(\/complete)?$/);
         if (task) {
           const body: any = await request.json();

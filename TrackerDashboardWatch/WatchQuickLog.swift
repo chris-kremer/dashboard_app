@@ -19,15 +19,17 @@ struct WatchQuickLog: View {
     var body: some View {
         Text("Quick log").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
         NavigationLink(value: WatchLogKind.task) {
-            Label("New task", systemImage: "plus").font(.body.bold()).foregroundStyle(.black)
-        }.buttonStyle(.borderedProminent).tint(.pumpkin)
-        LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 6) {
+            Label("New task", systemImage: "plus").font(.footnote.bold()).foregroundStyle(.black)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(Color.pumpkin, in: Capsule())
+        }.buttonStyle(.plain)
+        LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 4) {
             ForEach(WatchLogKind.allCases.dropFirst(), id: \.self) { kind in
                 NavigationLink(value: kind) {
-                    VStack(spacing: 3) {
+                    VStack(spacing: 1) {
                         Image(systemName: kind.style.0).foregroundStyle(kind.style.1)
                         Text(kind.rawValue).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75)
-                    }.frame(maxWidth: .infinity, minHeight: 53)
+                    }.frame(maxWidth: .infinity, minHeight: 44)
                         .background(kind.style.1.opacity(0.16), in: RoundedRectangle(cornerRadius: 17))
                 }.buttonStyle(.plain)
             }

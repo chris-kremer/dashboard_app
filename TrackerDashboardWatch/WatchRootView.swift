@@ -67,7 +67,7 @@ struct WatchRootView: View {
 
     private func page<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         ScrollView {
-            VStack(spacing: 7) { content() }
+            VStack(spacing: 4) { content() }
                 .frame(maxWidth: .infinity).padding(.horizontal, 2).padding(.bottom, 22)
         }
     }
@@ -93,10 +93,10 @@ struct WatchRootView: View {
                                 style: StrokeStyle(lineWidth: 6, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: -3) {
-                        Text("\(day.score)").font(.system(size: 24, weight: .heavy, design: .rounded))
+                        Text("\(day.score)").font(.system(size: 22, weight: .heavy, design: .rounded))
                         Text("SCORE").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.honey)
                     }
-                }.frame(width: 56, height: 56).padding(4)
+                }.frame(width: 49, height: 49).padding(4)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(WatchDay.duration(day.productive)).font(.headline).foregroundStyle(Color.sprout)
                     Text("Productive").font(.caption2).foregroundStyle(.secondary)
@@ -113,12 +113,16 @@ struct WatchRootView: View {
         }
         HStack(spacing: 5) {
             Button { store.page = .tasks } label: {
-                Label("\(day.open)", systemImage: "checklist").frame(maxWidth: .infinity)
+                Label("\(day.open)", systemImage: "checklist")
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(Color.white.opacity(0.13), in: Capsule())
             }.accessibilityLabel("\(day.open) open tasks")
             Button { store.page = .log } label: {
-                Label("Log", systemImage: "plus").frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).foregroundStyle(.black)
-        }.font(.footnote.bold()).controlSize(.small)
+                Label("Log", systemImage: "plus").foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(Color.pumpkin, in: Capsule())
+            }
+        }.font(.footnote.bold()).buttonStyle(.plain)
         if let block = day.currentBlock(at: Date()) {
             Button { store.page = .tasks } label: {
                 VStack(alignment: .leading) {
@@ -166,7 +170,13 @@ struct WatchRootView: View {
                     Spacer()
                     Text("\(day.points[i])/\(caps[i])").monospacedDigit().foregroundStyle(tints[i])
                 }.font(.footnote.bold())
-                ProgressView(value: Double(day.points[i]), total: Double(caps[i])).tint(tints[i])
+                GeometryReader { proxy in
+                    Capsule().fill(tints[i].opacity(0.22))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(tints[i])
+                                .frame(width: proxy.size.width * CGFloat(day.points[i]) / CGFloat(caps[i]))
+                        }
+                }.frame(height: 7).padding(.bottom, 3)
             }
         }
         section("Productive", WatchDay.duration(day.productive))

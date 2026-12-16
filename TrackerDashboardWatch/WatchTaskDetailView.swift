@@ -14,8 +14,14 @@ struct WatchTaskCard: View {
                             Image(systemName: "waveform")
                             Text(start, style: .timer).monospacedDigit()
                         }.font(.caption.bold()).foregroundStyle(color)
+                    } else if !item.paused, let planned = item.planned {
+                        HStack(spacing: 4) {
+                            Image(systemName: "calendar")
+                            Text(planned.replacingOccurrences(of: "Planned · ", with: ""))
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                        }.font(.caption2.bold()).foregroundStyle(color)
                     } else {
-                        Text(item.paused ? "Paused" : item.planned ?? item.estimate.map(WatchDay.duration) ?? item.category)
+                        Text(item.paused ? "Paused" : item.estimate.map(WatchDay.duration) ?? item.category)
                             .font(.caption2.bold()).lineLimit(1).foregroundStyle(color)
                     }
                     Text(item.title).font(.footnote.bold()).lineLimit(2).minimumScaleFactor(0.82)
@@ -30,7 +36,7 @@ struct WatchTaskCard: View {
             .accessibilityLabel((item.running ? "Pause " : item.paused ? "Resume " : "Start ") + item.title)
         }
         .buttonStyle(.plain)
-        .padding(.leading, 10).padding(.trailing, 3).padding(.vertical, 4)
+        .padding(.leading, 10).padding(.trailing, 3).padding(.vertical, 2)
         .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 19))
     }
 }

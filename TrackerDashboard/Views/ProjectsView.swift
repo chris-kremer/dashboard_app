@@ -22,11 +22,18 @@ struct ProjectsOverviewView: View {
                     Text(showClosed ? "Completed projects" : "\(projects.count) projects")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
+#if os(macOS)
+                    Button("New project", systemImage: "folder.badge.plus") { creating = true }
+                    Toggle("Completed", isOn: $showClosed)
+                        .toggleStyle(.button)
+                        .help(showClosed ? "Show active projects" : "Show completed projects")
+#else
                     Menu {
                         Button("New project", systemImage: "folder.badge.plus") { creating = true }
                         Button(showClosed ? "Show active projects" : "Show completed projects", systemImage: "archivebox") { showClosed.toggle() }
                     } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
                     .accessibilityLabel("Project options")
+#endif
                 }
                 if sync.projectsLoaded {
                     // Standalone tasks compete in the same ordering, rather than sitting below every project.

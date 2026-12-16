@@ -90,6 +90,13 @@ struct MacRootView: View {
                     switch navigation.selectedSection {
                     case .today: TodayView()
                     case .tasks: TasksView()
+                    case .projects:
+                        NavigationStack {
+                            ProjectsOverviewView()
+                                .background(TrackerStyle.background)
+                                .navigationTitle("Projects")
+                                .task { await sync.refreshProjects() }
+                        }
                     case .planner: PlannerView()
                     case .timeline: TimelineView()
                     case .insights: InsightsView()
@@ -191,6 +198,7 @@ struct MacRootView: View {
                 if url.host == "planner" { navigation.selectedSection = .planner }
                 if url.host == "timeline" { navigation.selectedSection = .timeline }
                 if url.host == "tasks" { navigation.selectedSection = .tasks }
+                if url.host == "projects" { navigation.selectedSection = .projects }
                 if url.host == "today" { navigation.selectedSection = .today }
                 if url.host == "insights" { navigation.selectedSection = .insights }
             }
@@ -293,7 +301,8 @@ struct MacDashboardCommands: Commands {
                 .disabled(actions == nil)
         }
         CommandMenu("Go") {
-            ForEach(Array([TrackerSection.today, .tasks, .timeline, .insights, .settings, .planner].enumerated()), id: \.element.id) { index, section in
+            // Keep the existing digit shortcuts stable when adding sidebar destinations.
+            ForEach(Array([TrackerSection.today, .tasks, .timeline, .insights, .settings, .planner, .projects].enumerated()), id: \.element.id) { index, section in
                 Button(section.title) { actions?.navigate(section) }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                     .disabled(actions == nil)

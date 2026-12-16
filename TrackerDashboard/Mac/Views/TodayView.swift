@@ -3,6 +3,7 @@ import SwiftUI
 enum TrackerSection: String, CaseIterable, Identifiable {
     case today
     case tasks
+    case projects
     case planner
     case timeline
     case insights
@@ -14,6 +15,7 @@ enum TrackerSection: String, CaseIterable, Identifiable {
         switch self {
         case .today: "Today"
         case .tasks: "Tasks"
+        case .projects: "Projects"
         case .planner: "Planner"
         case .timeline: "Timeline"
         case .insights: "Insights"
@@ -25,6 +27,7 @@ enum TrackerSection: String, CaseIterable, Identifiable {
         switch self {
         case .today: "sun.max"
         case .tasks: "checklist"
+        case .projects: "folder"
         case .planner: "calendar.badge.clock"
         case .timeline: "calendar.day.timeline.left"
         case .insights: "chart.bar.xaxis"

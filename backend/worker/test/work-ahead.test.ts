@@ -1,0 +1,100 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ProjectCoordinator } from "../src/projects";
+import type { Env, TrackerSnapshot } from "../src/types";
+
+const today = "2026-12-16", date = "2026-12-17";
+const start = { date, today, task: "Draft", taskId: "stable", start: "09:00" };
+function plan(id = "stable") {
+  return Object.assign(Array(21).fill(""), {0: date, 1: "Draft", 2: "Work", 3: "=literal notes", 4: 2,
+    5: 30, 11: "open", 14: "14:00", 15: "14:30", 20: id});
+}
+let rows: any[][], batches: number, loseResponse: boolean, coordinator: ProjectCoordinator;
+function send(path: string, body?: unknown, method = body ? "POST" : "GET") {
+  return coordinator.fetch(new Request("https://fixture" + path, { method, body: JSON.stringify(body) }));
+}
+async function snapshot(day: string) {
+  return await (await send("/snapshot?date=" + day)).json() as TrackerSnapshot;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({toFake:["Date"]});
+  vi.setSystemTime(new Date(today + "T11:00:00Z"));
+  rows = [plan(), plan("independent")]; batches = 0; loseResponse = false;
+  let queue = Promise.resolve();
+  coordinator = new ProjectCoordinator({storage:{get: async () => undefined}, blockConcurrencyWhile(fn:()=>Promise<Response>) {
+    const next = queue.then(fn); queue = next.then(()=>{}); return next;
+  }} as unknown as DurableObjectState, { SPREADSHEET_ID:"fixture", GOOGLE_SERVICE_ACCOUNT_JSON:'{"private_key":""}' } as Env);
+  vi.spyOn(crypto.subtle,"importKey").mockResolvedValue({} as CryptoKey);
+  vi.spyOn(crypto.subtle,"sign").mockResolvedValue(new ArrayBuffer(4));
+  vi.stubGlobal("fetch", async (url:string, init:RequestInit) => {
+    if (url.includes("oauth2.googleapis.com")) return Response.json({access_token:"test",expires_in:3600});
+    if (url.includes("values:batchGet")) return Response.json({valueRanges:[{values:rows}]});
+    if (url.endsWith("values:batchUpdate")) {
+      batches++;
+      for (const {range, values} of JSON.parse(String(init.body)).data) {
+        const [, col, n] = range.match(/!([A-U])(\d+)/);
+        const row = rows[+n-2] ??= [];
+        for (const [i,v] of values[0].entries()) row[col.charCodeAt(0)-65+i] =
+          typeof v === "string" && v.startsWith("'") ? v.slice(1) : v;
+      }
+      if (loseResponse) { loseResponse = false; throw Error("lost response"); }
+      return Response.json({});
+    }
+    const range = decodeURIComponent(new URL(url).pathname.split("/").pop()!);
+    const single = range.match(/!A(\d+):U\d+$/);
+    return Response.json({values: range.endsWith("!U1") ? [["task_id"]] : range.endsWith("!A:A") ?
+      [["Date"], ...rows.map(r=>[r[0]])] : single ? [rows[+single[1]-2]] : rows});
+  });
+});
+afterEach(() => {vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();});
+
+it("keeps actual work separate, retries safely, and closes only the matching future task", async () => {
+  loseResponse = true;
+  expect((await send("/tasks/2/work-ahead", start)).ok).toBe(false);
+  const responses = await Promise.all([1,2].map(() => send("/tasks/2/work-ahead", {...start,start:"09:02"})));
+  for (const r of responses) expect(await r.json()).toMatchObject({date:today, start:"09:00", rowNumber:4,
+    comment:"=literal notes", taskId:"stable", sourceId:date+"/schedule:2", status:"in_progress"});
+  expect(rows[0]).toEqual(plan());
+  expect(batches).toBe(1);
+  expect((await send("/tasks/4",{stop:"09:10",status:"in_progress"},"PATCH")).ok).toBe(true);
+  expect((await snapshot(date)).openTasks.filter(r=>r.taskId==="stable").map(r=>r.rowNumber)).toEqual([2]);
+  const resume = {...start, date:today, start:"10:00"};
+  const resumed = await Promise.all([1,2].map(() => send("/tasks/4/work-ahead",resume)));
+  for (const r of resumed) expect(await r.json()).toMatchObject({rowNumber:5, start:"10:00",sourceId:date+"/schedule:2"});
+  expect((await send("/tasks/4/complete",{stop:"10:01"})).status).toBe(409);
+  expect((await send("/tasks/5",{stop:"10:15",status:"in_progress"},"PATCH")).ok).toBe(true);
+  loseResponse = true;
+  expect((await send("/tasks/5/complete",{stop:"10:30"})).ok).toBe(false);
+  expect(await (await send("/tasks/5/complete",{stop:"11:00"})).json()).toMatchObject({stop:"10:15",status:"done"});
+  expect(batches).toBe(5);
+  expect(rows[0][0]).toBe(date);
+  expect(rows[0].slice(9,12)).toEqual(["","","cancelled"]);
+  expect(rows[0].slice(13,16)).toEqual(["completed_early","14:00","14:30"]);
+  expect(rows[1]).toEqual(plan("independent"));
+  expect(rows.slice(2).map(r=>r.slice(9,12))).toEqual([["09:00","09:10","logged"],["10:00","10:15","done"]]);
+  expect((await snapshot(today)).schedule.map(r=>r.status)).toEqual(["logged","done"]);
+  const tomorrow = await snapshot(date);
+  expect(tomorrow.schedule.map(r=>r.taskId)).toEqual(["independent"]);
+  expect(tomorrow.completedEarlyKeys).toEqual(["task:stable","row:schedule:2"]);
+  expect((await send("/tasks/2/work-ahead", start)).ok).toBe(false);
+  expect((await send("/tasks/5",{status:"in_progress",stop:"11:50"},"PATCH")).status).toBe(409);
+  expect(batches).toBe(5);
+});
+
+it("safely assigns a legacy ID and leaves planned fields on the original", async () => {
+  rows[0][20] = "";
+  const result = await send("/tasks/2/work-ahead",{...start,taskId:undefined});
+  expect(result.ok).toBe(true);
+  expect(rows[0][20]).toBeTruthy();
+  expect(rows[2][20]).toBe(rows[0][20]);
+  expect(rows[2].slice(14,17)).toEqual(["","",""]);
+  expect(batches).toBe(1);
+});
+
+it("rejects stale rows, invalid dates and conflicts without changing a cell", async () => {
+  for (const change of [{task:"Other"},{taskId:"unrelated"},{date:today},{today:date},{start:"27:01"}])
+    expect((await send("/tasks/2/work-ahead",{...start,...change})).status).toBe(409);
+  rows.push(Object.assign(plan(), {0:today,11:"done"}));
+  expect((await send("/tasks/2/work-ahead",start)).status).toBe(409);
+  expect(batches).toBe(0);
+});

@@ -59,7 +59,8 @@ export async function readSnapshot(env: Env, date: string, prepareSchedule?: (sc
   const allSchedule = parseSchedule(values[0]?.values ?? []);
   if (prepareSchedule) await prepareSchedule(allSchedule);
   const schedule = allSchedule.filter(item => item.date === date);
-  const openTasks = allSchedule.filter(isOpenTask).sort(sortByAdjustedPriority);
+  const openTasks = allSchedule.filter(r => isOpenTask(r) &&
+    !(r.source === "work_ahead" && r.stop && r.date < date)).sort(sortByAdjustedPriority);
   const allCaffeine = parseCaffeine(values[1]?.values ?? []);
   const caffeine = allCaffeine.filter(item => item.date === date);
   const caffeineOptions = rankedLabels(allCaffeine.map(item => item.label));
@@ -73,6 +74,10 @@ export async function readSnapshot(env: Env, date: string, prepareSchedule?: (sc
     date,
     schedule,
     openTasks,
+    completedEarlyKeys: allSchedule.flatMap(r =>
+      r.source === "work_ahead" && r.status === "done" && !r.readingProgress &&
+      r.taskId && r.sourceId && r.sourceId.slice(0, 10) >= date
+        ? ["task:" + r.taskId, "row:" + r.sourceId.slice(11)] : []),
     caffeine,
     caffeineOptions,
     food,
@@ -160,7 +165,7 @@ function sortSuggestions(
   return b.useCount - a.useCount || b.lastUsedDate.localeCompare(a.lastUsedDate);
 }
 
-export async function appendTask(env: Env, body: any, completedPlan?: ScheduleItem): Promise<ScheduleItem> {
+export async function appendTask(env: Env, body: any, completedPlan?: ScheduleItem, related: SheetWrite[] = []): Promise<ScheduleItem> {
   await ensureTaskIdentityColumn(env);
   const rowNumber = await nextRowNumber(env, "schedule");
   const values = [[
@@ -187,7 +192,7 @@ export async function appendTask(env: Env, body: any, completedPlan?: ScheduleIt
     body.taskId || crypto.randomUUID()
   ]];
   // Commit the workout and its status-only credit together, even across a lost response.
-  const updates = [buildExactTaskRowWrite(rowNumber, values)];
+  const updates = [buildExactTaskRowWrite(rowNumber, values), ...related];
   if (completedPlan) updates.push(...buildTaskPatchValues(completedPlan.rowNumber, {status: "done"}));
   await sheetsBatchUpdate(env, updates);
   return await readScheduleRow(env, rowNumber);
@@ -215,12 +220,21 @@ export async function patchTask(env: Env, rowNumber: number, body: any): Promise
   return await readScheduleRow(env, rowNumber);
 }
 
-export async function completeTask(env: Env, rowNumber: number, source: string, stop?: string, current?: ScheduleItem): Promise<ScheduleItem> {
+export type SheetWrite = { range: string; values: unknown[][] };
+
+// Keep the original plan as an audit row, with no second completion or interval.
+// Its address stays stable for external rollover and pre-ID planner references.
+export function retirePlan(row: ScheduleItem): SheetWrite {
+  return { range: `schedule!L${row.rowNumber}:N${row.rowNumber}`, values: [["cancelled", new Date().toISOString(), "completed_early"]] };
+}
+
+export async function completeTask(env: Env, rowNumber: number, source: string, stop?: string, current?: ScheduleItem, related: SheetWrite[] = []): Promise<ScheduleItem> {
   const existing = current ?? await readScheduleRow(env, rowNumber);
   const finishTime = normalizeTime(stop) || existing.stop || new Date().toISOString().slice(11, 16);
   await sheetsBatchUpdate(env, [
     { range: `schedule!K${rowNumber}`, values: [[finishTime]] },
-    { range: `schedule!L${rowNumber}:N${rowNumber}`, values: [["done", new Date().toISOString(), source || "ios"]] }
+    { range: `schedule!L${rowNumber}:N${rowNumber}`, values: [["done", new Date().toISOString(), source || "ios"]] },
+    ...related
   ]);
   return await readScheduleRow(env, rowNumber);
 }
@@ -302,7 +316,8 @@ export function parseSchedule(rows: unknown[][], startRow = 2): ScheduleItem[] {
       importedAt: optionalString(cell(row, 19)),
       taskId: optionalString(cell(row, 20))
     };
-  }).filter(item => item.task.trim().length > 0);
+  }).filter((item, index) => item.task.trim().length > 0 &&
+    !(item.status === "cancelled" && cell(rows[index], 13) === "completed_early"));
 }
 
 export function parseCaffeine(rows: unknown[][], startRow = 2): CaffeineEntry[] {

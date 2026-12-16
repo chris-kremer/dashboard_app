@@ -105,6 +105,7 @@ export interface TrackerSnapshot {
   date: string;
   schedule: ScheduleItem[];
   openTasks: ScheduleItem[];
+  completedEarlyKeys?: string[];
   caffeine: CaffeineEntry[];
   caffeineOptions: string[];
   food: FoodEntry[];

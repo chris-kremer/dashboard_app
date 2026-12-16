@@ -32,3 +32,9 @@ Use the existing authenticated Worker URL/token; never paste tokens into chat or
 - `POST /tasks` accepts optional `taskId`; omit it for genuinely new tasks. Send the existing ID for another interval of the SAME task.
 
 Column U must be unused or already labeled `task_id`; the Worker refuses to overwrite unrelated U data. Before the next rollover, acknowledge this contract and verify that a copied project task keeps its original U value.
+
+## Working ahead
+
+- Use `POST /tasks/:rowNumber/work-ahead` with the original `task`, `taskId` (omit if absent), `date`, and the local `today` and `start` (HH:mm). The coordinator checks the row and date, assigns a legacy ID if needed and creates one actual interval today. Resume using the paused interval's row number and fingerprint. Use the regular completion endpoint on the working row.
+- A session has R = `work_ahead`, S = `YYYY-MM-DD/schedule:<original row>` and the same U as the plan. Never roll these sessions forward. The original future plan remains pending if work pauses. Resume archives the stopped interval without changing its times.
+- Finishing closes unstarted future plans sharing that ID in the same Sheets batch. L = `cancelled` and N = `completed_early` retire only the planned slot. Its schedule date and planned times stay in the Sheet. Do not copy, reactivate or count this slot. Only the actual session carries completion credit. Ending a reading session still does not finish a book.

@@ -1,4 +1,4 @@
-import { appendTask, buildTaskPatchValues, completeTask, readScheduleRow, patchTask, ensureTaskIdentityColumn, parseSchedule, readSnapshot, sheetsBatchUpdate, getAccessToken, SHEET_RANGES } from "./sheets";
+import { retirePlan, type SheetWrite, appendTask, buildTaskPatchValues, completeTask, readScheduleRow, patchTask, ensureTaskIdentityColumn, parseSchedule, readSnapshot, sheetsBatchUpdate, getAccessToken, SHEET_RANGES } from "./sheets";
 import { annotateReading, isBook, readingClock, readingLedger, reconcileReading, representative } from "./reading";
 import { validSleepDate } from "./health-sleep";
 import { workoutImport } from "./workouts";
@@ -115,6 +115,45 @@ export class ProjectCoordinator {
     }
   }
 
+  // Serialized with every other schedule mutation. Resolve against live Sheet
+  // rows so simultaneous starts and retries after a lost response reuse one row.
+  private async workAhead(document: ProjectDocument, n: number, body: any): Promise<Response> {
+    const {today} = readingClock(this.env.TIME_ZONE ?? "Europe/Berlin");
+    const conflict = () => Response.json({error:"This task changed. Refresh before starting it."}, {status:409});
+    if (body.today !== today || typeof body.start !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(body.start)) return conflict();
+    const rows = await readProjectSchedule(this.env);
+    const task = rows.find(r => r.rowNumber === n);
+    if (!task || task.date !== body.date || task.task !== body.task || task.taskId !== body.taskId ||
+        document.memberships.some(m => m.taskId === task.taskId && m.resolution)) return conflict();
+    const resume = task.date === today && task.source === "work_ahead" && !!task.start && !!task.stop;
+    if (!resume && !(task.date > today && validSleepDate(task.date) && task.status === "open" &&
+                     !task.start && !task.stop && !task.actualMinutes)) return conflict();
+    if (task.taskId && rows.some(r => r.taskId === task.taskId && r.date < today &&
+        r.status === "in_progress" && r.start && !r.stop)) return conflict();
+    const current = task.taskId ? rows.filter(r => r.taskId === task.taskId && r.date === today)
+      .sort((a,b) => b.rowNumber - a.rowNumber)[0] : undefined;
+    if (current && current !== task) {
+      if (current.source !== "work_ahead" || current.status !== "in_progress" || current.stop) return conflict();
+      return Response.json(current);
+    }
+    const related: SheetWrite[] = [];
+    if (resume) {
+      if (!task.taskId || task.status !== "in_progress" || body.start < task.stop!) return conflict();
+      related.push(...buildTaskPatchValues(n, {status:"logged"}));
+    }
+    const taskId = task.taskId || crypto.randomUUID();
+    if (!task.taskId) related.push({range:"schedule!U" + n, values:[[taskId]]});
+    // Sheets writes are USER_ENTERED. Treat copied fields as literal text.
+    const literal = (s?: string) => s ? "'" + s : "";
+    const created = await appendTask(this.env, {
+      taskId, date:today, task:literal(task.task), category:literal(task.category), comment:literal(task.comment),
+      priority:task.priority, estimateMinutes:task.estimateMinutes, start:body.start, status:"in_progress",
+      source:"work_ahead", sourceId:resume ? task.sourceId : task.date + "/" + task.rowId
+    }, undefined, related);
+    const refreshed = await this.afterTaskWrite(document);
+    return Response.json(refreshed.find(r => r.rowId === created.rowId) ?? created, {status:201});
+  }
+
   private async readingPatch(document: ProjectDocument, rowNumber: number, body: any): Promise<ScheduleItem> {
     const schedule = await readProjectSchedule(this.env);
     const row = schedule.find(r => r.rowNumber === rowNumber);
@@ -144,6 +183,11 @@ export class ProjectCoordinator {
       const updates = [];
       for (const copy of rows) {
         if (copy.bookFinished || copy.status === "cancelled" || (copy !== row && copy.date < today)) continue;
+        if (copy.date > today && copy.status === "open" && !copy.start && !copy.stop && !copy.actualMinutes &&
+            rows.some(r => r.source === "work_ahead")) {
+          updates.push(retirePlan(copy));
+          continue;
+        }
         const stop = copy.start && !copy.stop && (copy === row || copy.date === today) ? body.stop ?? localTime : undefined;
         updates.push(...buildTaskPatchValues(copy.rowNumber, {status:"finished", ...(stop ? {stop} : {})}));
         Object.assign(copy, {status:"done", bookFinished:true}, stop ? {stop} : {});
@@ -192,6 +236,7 @@ export class ProjectCoordinator {
         // from calculating and overwriting the same next Sheet row.
         if (path === "/tasks" && request.method === "POST") {
           const body: any = await request.json();
+          if (body.source === "work_ahead") return response({error:"Use the work-ahead action"},400);
           if (String(body.status).trim().toLowerCase() === "finished") throw new Error("Use finishBook to finish a book");
           const match = body.source === "healthkit-workout"
             ? workoutImport(await readProjectSchedule(this.env), body) : undefined;
@@ -202,6 +247,8 @@ export class ProjectCoordinator {
           const schedule = await this.afterTaskWrite(document);
           return response(schedule.find(r => r.rowId === row.rowId) ?? row, 201);
         }
+        const ahead = path.match(/^\/tasks\/(\d+)\/work-ahead$/);
+        if (ahead && request.method === "POST") return await this.workAhead(document, Number(ahead[1]), await request.json());
         const task = path.match(/^\/tasks\/(\d+)(\/complete)?$/);
         if (task) {
           const body: any = await request.json();
@@ -210,8 +257,14 @@ export class ProjectCoordinator {
             if ("finishBook" in body || "readingMinutesLeft" in body) {
               return response(await this.readingPatch(document, Number(task[1]), body));
             }
-            if (document.projects.some(p => p.readingPolicy) && ("status" in body || "start" in body || "stop" in body)) {
+            if (body.source === "work_ahead") return response({error:"Use the work-ahead action"},400);
+            if ("status" in body || "start" in body || "stop" in body || "source" in body || "sourceId" in body) {
               const existing = await readScheduleRow(this.env, Number(task[1]));
+              if (!existing) return response({error:"Task no longer available"}, 409);
+              if (existing.source === "work_ahead" && (existing.status === "done" || existing.status === "logged" ||
+                  "start" in body || "source" in body || "sourceId" in body || body.status === "done" || (existing.stop && body.stop && body.stop !== existing.stop))) {
+                return response({error:"Refresh the early session before changing it."}, 409);
+              }
               if (existing?.bookFinished) return response({error:"Book already finished"}, 409);
             }
             if ("task" in body) {
@@ -230,14 +283,30 @@ export class ProjectCoordinator {
             let stop = body.stop;
             const existing = await readScheduleRow(this.env, Number(task[1]));
             if (!existing) throw new Error("Task not found");
+            let reading = false;
             if (document.projects.some(p => p.readingPolicy)) {
               const member = document.memberships.find(m => m.taskId === existing.taskId);
               if (member && isBook(existing.task) && document.projects.some(p => p.id === member.projectId && p.readingPolicy)) {
+                reading = true;
                 if (existing.bookFinished || member.resolution) return response(existing);
                 stop = existing.stop ?? stop;
               }
             }
-            const row = await completeTask(this.env, Number(task[1]), body.source ?? "ios", stop, existing);
+            const related: SheetWrite[] = [];
+            if (existing.source === "work_ahead" && !reading) {
+              if (existing.status === "done") return response(existing);
+              if (existing.status !== "in_progress" || !existing.taskId || !existing.start) return response({error:"Session changed"},409);
+              stop = existing.stop ?? stop;
+              if (typeof stop !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(stop) ||
+                  (existing.date === readingClock(this.env.TIME_ZONE ?? "Europe/Berlin").today && stop < existing.start))
+                return response({error:"Invalid session end"},409);
+              const copies = (await readProjectSchedule(this.env)).filter(r => r.taskId === existing.taskId);
+              for (const copy of copies) {
+                if (copy.date > existing.date && copy.status === "open" && !copy.start && !copy.stop && !copy.actualMinutes)
+                  related.push(retirePlan(copy));
+              }
+            }
+            const row = await completeTask(this.env, Number(task[1]), body.source ?? "ios", stop, existing, related);
             const schedule = await this.afterTaskWrite(document);
             return response(schedule.find(r => r.rowId === row.rowId) ?? row);
           }

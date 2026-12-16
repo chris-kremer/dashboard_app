@@ -64,6 +64,7 @@ export function startsFor(plan: Plan, zone: string, now: number): Start[] {
 
 function suppressed(rows: ScheduleItem[], block: Block, date: string) {
   const matches = rows.filter(r => r.date <= date && (block.sourceKey === "row:" + r.rowId ||
+    (r.source === "work_ahead" && block.sourceKey === "row:" + r.sourceId?.slice(11)) ||
     (r.taskId && block.sourceKey === "task:" + r.taskId.trim())));
   const latest = matches.sort((a, b) => b.date.localeCompare(a.date) || b.rowNumber - a.rowNumber)[0];
   return latest && (latest.status === "done" || latest.status === "cancelled" ||

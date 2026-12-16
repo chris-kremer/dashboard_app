@@ -60,13 +60,26 @@ private struct DayScoreDetails: View {
     @Environment(\.dismiss) private var dismiss
     let score: DayScore
     @State private var number: String
-    @State private var share = false
+    @State private var sharingChoice: Bool?
+    private var share: Bool { sharingChoice ?? (sync.canShareScore(on: score.date) && sync.localSleepScores[score.date] == nil) }
     @State private var error: String?
     @State private var saving = false
 
     init(score: DayScore) {
         self.score = score
         _number = State(initialValue: score.enteredSleep.map(String.init) ?? "")
+    }
+
+    private var sharingHelp: String {
+        if share {
+            return "Saves this score on your synced devices. Clearing it removes the shared score. Sleep times stay unchanged."
+        }
+#if os(iOS)
+        if !sync.canShareScore(on: score.date), !AppSettings.shared.usesLocalTestData {
+            return "This device only. To sync scores, enable Sync Health sleep between devices in Settings."
+        }
+#endif
+        return "This device only. Clear the field to use the synced score or the default of 80."
     }
 
     private var fallback: Int {
@@ -120,11 +133,11 @@ private struct DayScoreDetails: View {
 #endif
                             }
                             if sync.canShareScore(on: score.date) {
-                                Toggle("Share with synced sleep", isOn: $share)
+                                Toggle("Sync score between devices", isOn: Binding(
+                                    get: { share }, set: { sharingChoice = $0 }))
                                     .font(.subheadline)
                             }
-                            Text(share ? "Save this number to the existing Health sleep record in Pumpkin Planner. Clear the field to remove the shared score." :
-                                "Saved on this device only. Clear the field to use the shared score or the default of 80.")
+                            Text(sharingHelp)
                                 .font(.caption).foregroundStyle(.secondary)
                             if !valid { Text("Enter a whole number from 0 to 100.").foregroundStyle(.red) }
                             if let error { Text(error).font(.callout).foregroundStyle(.red) }

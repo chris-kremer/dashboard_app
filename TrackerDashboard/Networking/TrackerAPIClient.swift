@@ -127,6 +127,14 @@ actor TrackerAPIClient {
         return record.sleep
     }
 
+    func saveSleepScore(_ update: SleepScoreUpdate) async throws -> Int? {
+        struct Saved: Decodable { let date: String; let appleSleepScore: Int? }
+        let saved = try await sendJSON(update, method: "PATCH", path: "health/sleep", responseType: Saved.self)
+        guard saved.date == update.date, saved.appleSleepScore.map({ (0...100).contains($0) }) ?? true,
+              update.onlyIfMissing || saved.appleSleepScore == update.appleSleepScore else { throw APIError.invalidResponse }
+        return saved.appleSleepScore
+    }
+
     func syncHealthSleep(_ sleep: HealthSleepEntry) async throws -> HealthSleepEntry {
         try await sendJSON(sleep, method: "PUT", path: "health/sleep", responseType: HealthSleepEntry.self)
     }

@@ -43,6 +43,7 @@ final class SyncController {
     private(set) var localSleepScores: [String: Int]
     private(set) var savingScore = false
     private var scoreRevision = 0
+    private(set) var scoreSyncError: String?
     var healthSleepSyncError: String?
     private(set) var refreshingHealthSleep = false
     private var checkedSleepHistory: String?
@@ -310,6 +311,7 @@ final class SyncController {
         sleepConflict = nil
         localSleepScores = cache.loadSleepScores()
         savingScore = false
+        scoreSyncError = nil
         insights.reset()
         sessionStarts.removeAll()
         snapshot = cache.loadSnapshot() ?? .empty
@@ -349,6 +351,15 @@ final class SyncController {
             }
         }
 #if os(iOS)
+        // The score is a separate user entry. No HealthKit samples or read
+        // permission are needed to migrate it after the user enables sync.
+        do {
+            try await syncRecentScores(endingOn: Date.trackerDateFormatter.string(from: Date()))
+        } catch is CancellationError {
+            return
+        } catch {
+            scoreSyncError = "Sleep scores couldn’t sync. Use Sync last 7 days to retry."
+        }
         var checkingHistory = false
         let connection = connectionGeneration
         do {
@@ -457,7 +468,8 @@ final class SyncController {
             healthSleepSyncError = nil
             return
         }
-        // Preserve a score added on another device when new Health samples arrive.
+        let scoreVersion = scoreRevision
+        // The server also preserves score edits that race this sample upload.
         let existing = try await healthTransfer { try await apiClient.fetchHealthSleep(date: sleep.date) }
         var upload = sleep
         upload.appleSleepScore = existing?.appleSleepScore
@@ -468,7 +480,9 @@ final class SyncController {
             saved = try await healthTransfer { try await apiClient.syncHealthSleep(upload) }
         }
         if snapshot.date == saved.date {
+            let previousScore = snapshot.sharedSleepScore
             snapshot.healthSleep = saved
+            snapshot.sharedSleepScore = scoreVersion == scoreRevision ? saved.appleSleepScore : previousScore
             snapshot.healthSleepError = nil
             try cache.saveSnapshot(snapshot)
         }
@@ -477,7 +491,8 @@ final class SyncController {
 
     func dayScore(_ coverage: CoverageGapAnalyzer, shared: HealthSleepEntry?) -> DayScore {
         let remote = shared?.date == coverage.date ? shared?.appleSleepScore : nil
-        return DayScore(coverage: coverage, sleepScore: localSleepScores[coverage.date] ?? remote)
+        return DayScore(coverage: coverage, sleepScore: localSleepScores[coverage.date] ??
+                        sharedSleepScore(on: coverage.date) ?? remote)
     }
 
     func canEditScore(on date: String) -> Bool {
@@ -485,14 +500,11 @@ final class SyncController {
     }
 
     func sharedSleepScore(on date: String) -> Int? {
-        let record = snapshot.date == date ? snapshot.healthSleep : insights.days[date]?.snapshot.healthSleep
-        guard record?.date == date, let value = record?.appleSleepScore, (0...100).contains(value) else { return nil }
-        return value
+        snapshot.date == date ? snapshot.sharedSleepScore : insights.days[date]?.snapshot.sharedSleepScore
     }
 
     func canShareScore(on date: String) -> Bool {
-        let record = snapshot.date == date ? snapshot.healthSleep : insights.days[date]?.snapshot.healthSleep
-        guard !settings.usesLocalTestData, record?.date == date else { return false }
+        guard !settings.usesLocalTestData, canEditScore(on: date) else { return false }
 #if os(iOS)
         return settings.syncHealthSleepEnabled
 #else
@@ -500,36 +512,60 @@ final class SyncController {
 #endif
     }
 
-    /// Sharing is explicit. Never manufacture intervals or post a new manual sleep log.
+    private func applySharedScore(_ value: Int?, on date: String) throws {
+        if snapshot.date == date {
+            scoreRevision += 1
+            snapshot.sharedSleepScore = value
+            try cache.saveSnapshot(snapshot)
+        }
+        insights.updateSharedScore(value, on: date)
+    }
+
+    private func setLocalScore(_ value: Int?, on date: String) throws {
+        try cache.saveSleepScore(value, on: date)
+        localSleepScores[date] = value
+#if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+#endif
+    }
+
+    // Only the iPhone's consent-gated Health refresh calls this. Each successful
+    // date is retired separately so interrupted upgrades resume without repeats.
+    func syncRecentScores(endingOn today: String) async throws {
+        guard settings.syncHealthSleepEnabled, !settings.usesLocalTestData else { return }
+        let connection = connectionGeneration
+        let backend = settings.apiBaseURL
+        let candidates = cache.legacySleepScores()
+        for date in InsightsHistory.dates(endingOn: today).reversed() {
+            guard let value = candidates[date], (0...100).contains(value) else { continue }
+            guard !savingScore, connectionGeneration == connection, settings.apiBaseURL == backend else { return }
+            guard cache.legacySleepScores()[date] == value else { continue }
+            let update = SleepScoreUpdate(date: date, appleSleepScore: value, onlyIfMissing: true)
+            let saved = try await healthTransfer { try await apiClient.saveSleepScore(update) }
+            guard !savingScore, cache.legacySleepScores()[date] == value else { continue }
+            try applySharedScore(saved, on: date)
+            // Preserve a differing private number if the server already had a score.
+            try setLocalScore(saved == value ? nil : value, on: date)
+        }
+        scoreSyncError = nil
+    }
+
     func saveSleepScore(_ value: Int?, date: String, share: Bool) async throws {
         guard !savingScore, canEditScore(on: date), value.map({ (0...100).contains($0) }) ?? true
         else { throw APIError.invalidResponse }
         let connection = connectionGeneration
+        let backend = settings.apiBaseURL
         savingScore = true
         defer { if connection == connectionGeneration { savingScore = false } }
         if share {
-            guard canShareScore(on: date), var current = try await apiClient.fetchHealthSleep(date: date),
-                  connection == connectionGeneration, canShareScore(on: date) else { throw APIError.invalidResponse }
-            // Keep the sample timestamp. A newer Health update wins on the server.
-            current.appleSleepScore = value
-            let saved = try await apiClient.syncHealthSleep(current)
-            guard connection == connectionGeneration, saved.date == date,
-                  saved.appleSleepScore == value else { throw APIError.invalidResponse }
-            if snapshot.date == date {
-                scoreRevision += 1
-                snapshot.healthSleep = saved
-                try cache.saveSnapshot(snapshot)
-            } else {
-                insights.updateSharedSleep(saved)
-            }
+            guard canShareScore(on: date) else { throw APIError.invalidResponse }
+            let update = SleepScoreUpdate(date: date, appleSleepScore: value, onlyIfMissing: false)
+            let saved = try await apiClient.saveSleepScore(update)
+            guard connection == connectionGeneration, backend == settings.apiBaseURL,
+                  canShareScore(on: date) else { throw APIError.invalidResponse }
+            try applySharedScore(saved, on: date)
         }
-        var scores = localSleepScores
-        scores[date] = share ? nil : value
-        try cache.saveSleepScores(scores)
-        localSleepScores = scores
-#if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
-#endif
+        try setLocalScore(share ? nil : value, on: date)
     }
 
     func importHealthWorkouts(date: String = Date.trackerDateFormatter.string(from: Date())) async -> Bool {
@@ -884,7 +920,10 @@ final class SyncController {
     private func mergeSleep(into fresh: TrackerSnapshot, revision: Int, scoreVersion: Int) -> TrackerSnapshot {
         var result = fresh
         if scoreRevision != scoreVersion, fresh.date == snapshot.date {
-            result.healthSleep = snapshot.healthSleep
+            result.sharedSleepScore = snapshot.sharedSleepScore
+        } else if fresh.healthSleepError != nil, fresh.date == snapshot.date {
+            // A temporary storage outage is not an explicit score deletion.
+            result.sharedSleepScore = snapshot.sharedSleepScore
         }
         if revision != sleepRevision, fresh.date == snapshot.date {
             result.sleep = snapshot.sleep
@@ -1311,10 +1350,10 @@ final class InsightsHistory {
         }
     }
 
-    func updateSharedSleep(_ saved: HealthSleepEntry) {
-        guard var snapshot = days[saved.date]?.snapshot else { return }
-        snapshot.healthSleep = saved
-        days[saved.date] = Day(snapshot, now: Date())
+    func updateSharedScore(_ value: Int?, on date: String) {
+        guard var snapshot = days[date]?.snapshot else { return }
+        snapshot.sharedSleepScore = value
+        days[date] = Day(snapshot, now: Date())
     }
 
     func reset() {

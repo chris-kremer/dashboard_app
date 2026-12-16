@@ -128,6 +128,22 @@ enum ReadingTimeInput {
     }
 }
 
+struct SleepScoreUpdate: Codable {
+    let date: String
+    let appleSleepScore: Int?
+    let onlyIfMissing: Bool
+
+    enum CodingKeys: String, CodingKey { case date, appleSleepScore, onlyIfMissing }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(date, forKey: .date)
+        // Explicit null clears the shared score. A missing field is invalid.
+        try container.encode(appleSleepScore, forKey: .appleSleepScore)
+        try container.encode(onlyIfMissing, forKey: .onlyIfMissing)
+    }
+}
+
 struct WorkAheadRequest: Codable {
     let task: String
     let taskId: String?

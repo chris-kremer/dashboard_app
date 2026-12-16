@@ -33,17 +33,21 @@ The HealthKit SDK used for build 40 exposes sleep intervals and stages. The
 calculated Apple Sleep Score must be entered from Apple Health in Breakdown.
 Changing this number leaves sleeping hours and alarm times alone.
 
-By default, the number is saved locally by wake date in the same cache as
-the dashboard. Private test data stays separate. A local value takes precedence.
-Clear the field and save to return to a shared value or the 80 default.
+In build 62, connected Macs and iPhones with **Sync Health sleep between
+devices** enabled default to sharing new scores by wake date. The **Sync
+score between devices** toggle in Day Score lets you keep a specific score
+on one device. Private test data stays separate. Clear a device-only score
+to use the shared number or the default of 80.
 
-**Share with synced sleep** is available when Pumpkin Planner already has a synced
-Health record for the selected date. On iPhone, Health sleep sync must also
-be enabled. Select the option when saving to share the number with your
-other device via Pumpkin Planner. Clear the field with sharing selected to remove
-the shared score. Refresh the other device or refresh the chart for past dates.
+The first synced iPhone refresh fills missing scores from the current day
+and the previous six days. Only legacy local scores are eligible. A different
+existing shared score is preserved, and a conflicting local number remains
+a device-only override. Interrupted transfers retry on refresh. Use **Sync
+last 7 days** in Settings to retry immediately. Refresh the other device
+or reload the Insights chart for historical dates.
 
-The app reads the latest Health record before saving, preserves its timestamp,
-and checks the response. A newer Health update can win a race. If the score
-cannot be confirmed, refresh and check the number. Use build 40 or newer on
-the importing iPhone so updated intervals preserve the optional score.
+PATCH /health/sleep accepts date, appleSleepScore (0 through 100 or null)
+and onlyIfMissing. A shared clear is explicit and prevents an old score
+from being restored by backfill. Health imports and score changes are
+stored independently. A score without sleep intervals never creates a
+sleep log. Older clients need build 62 to edit a score saved by this version.

@@ -15,6 +15,23 @@ struct TrackerSnapshot: Codable, Equatable {
     var healthSleepError: String?
     var freeTime: [FreeTimeEntry]?
     var completedEarlyKeys: [String]? = nil
+    // A score can be shared before a HealthKit interval exists.
+    var appleSleepScore: Int? = nil
+
+    var sharedSleepScore: Int? {
+        get {
+            let fromSleep = healthSleep?.date == date ? healthSleep?.appleSleepScore : nil
+            return (appleSleepScore ?? fromSleep).flatMap { (0...100).contains($0) ? $0 : nil }
+        }
+        set {
+            if healthSleep?.date == date {
+                healthSleep?.appleSleepScore = newValue
+                appleSleepScore = nil
+            } else {
+                appleSleepScore = newValue
+            }
+        }
+    }
 
     static var empty: TrackerSnapshot {
         TrackerSnapshot(

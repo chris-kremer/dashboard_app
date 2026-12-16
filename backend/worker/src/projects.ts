@@ -226,8 +226,8 @@ export class ProjectCoordinator {
             const id = this.env.NUDGE_COORDINATOR.idFromName("primary");
             const result = await this.env.NUDGE_COORDINATOR.get(id).fetch(new Request(`https://nudge/health-sleep?date=${encodeURIComponent(date)}`));
             if (!result.ok) throw new Error("Health sleep unavailable");
-            const health = await result.json<{ sleep?: unknown }>();
-            return response({ ...snapshot, healthSleep: health.sleep ?? null });
+            const health = await result.json<{ sleep?: unknown; appleSleepScore?: number }>();
+            return response({ ...snapshot, healthSleep: health.sleep ?? null, appleSleepScore: health.appleSleepScore });
           } catch {
             return response({ ...snapshot, healthSleepError: "Health sleep could not be loaded. Try refreshing again." });
           }

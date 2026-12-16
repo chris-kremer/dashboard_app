@@ -1867,13 +1867,50 @@ struct LocalTestStoreTests {
         var scored = health
         scored.appleSleepScore = 92
         SleepTransport.calls = []
-        SleepTransport.replies = [.success(try TrackerJSON.encoder.encode(["sleep": health])),
-                                  .success(try TrackerJSON.encoder.encode(scored))]
+        SleepTransport.replies = [.success(try TrackerJSON.encoder.encode(scored))]
         try await upgraded.saveSleepScore(92, date: date, share: true)
-        check(SleepTransport.calls == ["GET /health/sleep", "PUT /health/sleep"]
+        check(SleepTransport.calls == ["PATCH /health/sleep"]
               && cache.loadSnapshot()?.healthSleep == scored && upgraded.snapshot.sleep == row
               && scored.hasSameSleepData(as: health), "A shared score leaves sleep samples and manual times intact")
-        print("Sleep save, recovery, conflict and timeout checks passed")
+        let scores = SharedCache(directory: directory.appendingPathComponent("scores"))
+        let dates = InsightsHistory.dates(endingOn: date)
+        let old = Date.trackerDateFormatter.string(from: Calendar.current.date(byAdding: .day, value: -7, to: day)!)
+        let legacy = [date: 95, dates[0]: 97, old: 77]
+        let file = scores.fileURL("sleep-scores.json")!
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try TrackerJSON.encoder.encode(legacy).write(to: file)
+        try scores.saveSleepScore(89, on: dates[1])
+        let phone = SyncController(cache: scores, apiClient: api, settings: settings, updateSleepReminder: { _ in })
+        func response(_ key: String, _ value: Int?) throws -> Data {
+            try TrackerJSON.encoder.encode(SleepScoreUpdate(date: key, appleSleepScore: value, onlyIfMissing: true))
+        }
+        SleepTransport.calls = []
+        settings.syncHealthSleepEnabled = false
+        try await phone.syncRecentScores(endingOn: date)
+        check(SleepTransport.calls.isEmpty, "Backfill requires Health sync permission")
+        settings.syncHealthSleepEnabled = true
+        SleepTransport.replies = [.failure(timeout), .success(try response(date, 95)), .success(try response(dates[0], 91))]
+        try await phone.syncRecentScores(endingOn: date)
+        try await phone.syncRecentScores(endingOn: date)
+        check(SleepTransport.calls == Array(repeating: "PATCH /health/sleep", count: 3) &&
+              scores.legacySleepScores() == [old:77] && scores.loadSleepScores()[dates[1]] == 89 &&
+              scores.loadSleepScores()[dates[0]] == 97 && phone.localSleepScores[date] == nil,
+              "Migrate seven days once, retry timeouts and protect private overrides and existing shared scores")
+        let synced = scores.loadSnapshot()!
+        let widget = WidgetDashboardData(snapshot: synced, now: Date())
+        check(synced.healthSleep == nil && synced.sleep == nil && synced.sharedSleepScore == 95 &&
+              widget.dayScore(localSleepScore: nil).sleepPoints == 19,
+              "Score alone gives 19/20 on Mac and widget without inventing a sleep record")
+        let mac = SyncController(cache: SharedCache(directory: directory.appendingPathComponent("macscore")),
+                                 apiClient: api, settings: settings, updateSleepReminder: { _ in })
+        mac.snapshot = synced
+        let coverage = CoverageGapAnalyzer(date: date, schedule: [], freeTime: [], healthSleep: nil,
+                                           manualSleep: nil, now: Date())
+        check(mac.dayScore(coverage, shared: nil).sleepPoints == 19, "Mac uses the exact phone score")
+        SleepTransport.replies = [.success(try response(date, nil))]
+        try await mac.saveSleepScore(nil, date: date, share: true)
+        check(mac.dayScore(coverage, shared: nil).sleepPoints == 16, "Explicit clear restores 80")
+        print("Sleep score migration, Mac, widget, recovery, conflict and timeout checks passed")
     }
 
     @MainActor

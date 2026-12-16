@@ -66,6 +66,13 @@ describe("Health sleep storage", () => {
     expect(await current.json()).toEqual({ sleep });
   });
 
+  it("keeps a legacy score when a later Health import has no score", async () => {
+    const storage = memoryStorage();
+    await handleHealthSleep(put({ ...sleep, appleSleepScore: 94 }), storage);
+    const update = { ...sleep, syncedAt: "2026-10-27T09:00:00Z", phases: [] };
+    expect(await (await handleHealthSleep(put(update), storage)).json()).toEqual({ ...update, appleSleepScore: 94 });
+  });
+
   it("rejects unsupported methods and invalid dates", async () => {
     const storage = memoryStorage();
     expect((await handleHealthSleep(new Request("https://nudge/health-sleep", { method: "DELETE" }), storage)).status).toBe(405);
@@ -88,7 +95,7 @@ describe("cross-device Health sleep", () => {
     return env;
   }
 
-  it.each(["GET", "PUT"])("requires the app token for %s, including reads", async method => {
+  it.each(["GET", "PUT", "PATCH"])("requires the app token for %s, including reads", async method => {
     for (const token of [undefined, "addon-token"]) {
       const request = new Request("https://tracker/health/sleep?date=2026-10-27", {
         method, headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -126,6 +133,31 @@ describe("cross-device Health sleep", () => {
       }), env);
       expect(await refreshed.json()).toEqual({ ...snapshot, healthSleep: scored });
       expect(snapshot.sleep).toEqual({ date: sleep.date, alarmTime: "07:30", plannedWake: "08:00" });
+    } finally { read.mockRestore(); }
+  });
+
+  it("syncs scores independently, fills gaps only and never creates sleep intervals", async () => {
+    const env = environment();
+    const headers = { Authorization: "Bearer test-token" };
+    const patch = (appleSleepScore: unknown, onlyIfMissing = false) => worker.fetch(new Request("https://tracker/health/sleep", {
+      method:"PATCH", headers, body:JSON.stringify({date:sleep.date, appleSleepScore, onlyIfMissing})
+    }), env);
+    const read = vi.spyOn(sheets,"readSnapshot").mockResolvedValue({date:sleep.date, sleep:null} as TrackerSnapshot);
+    const snapshot = async () => (await worker.fetch(new Request("https://tracker/snapshot?date=" + sleep.date, {headers}),env)).json();
+    try {
+      for (const bad of [101, -1, 0.1, "95", undefined]) expect((await patch(bad)).status).toBe(400);
+      expect(await (await patch(95, true)).json()).toEqual({date:sleep.date, appleSleepScore:95});
+      expect(await snapshot()).toMatchObject({healthSleep:null, sleep:null, appleSleepScore:95});
+      expect(await (await patch(80,true)).json()).toMatchObject({appleSleepScore:95});
+      await worker.fetch(new Request("https://tracker/health/sleep", {
+        method:"PUT", headers, body:JSON.stringify({...sleep,appleSleepScore:80})
+      }),env);
+      expect(await snapshot()).toEqual({date:sleep.date,sleep:null,healthSleep:{...sleep,appleSleepScore:95}});
+      await patch(0);
+      expect(await snapshot()).toMatchObject({healthSleep:{...sleep,appleSleepScore:0}});
+      await patch(null);
+      expect(await (await patch(98,true)).json()).toMatchObject({appleSleepScore:null});
+      expect(await snapshot()).toEqual({date:sleep.date,sleep:null,healthSleep:sleep});
     } finally { read.mockRestore(); }
   });
 

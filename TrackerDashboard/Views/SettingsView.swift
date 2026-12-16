@@ -19,7 +19,7 @@ struct SettingsView: View {
                             if enabled { Task { await sync.refreshHealthSleep(checkHistory: true) } }
                             else { sync.healthSleepSyncError = nil }
                         }
-                    Text("Shares sleep intervals and stages from Apple Health with your private Pumpkin Planner backend for your Mac. Includes the last seven days. Turning this off stops future uploads.")
+                    Text("Syncs Apple Health sleep times, stages and entered sleep scores with your private Pumpkin Planner backend. Fills missing scores from the last seven days. Turning this off stops future uploads.")
                         .font(.caption).foregroundStyle(.secondary)
                     if settings.syncHealthSleepEnabled {
                         Button(sync.refreshingHealthSleep ? "Syncing…" : "Sync last 7 days") { Task { await sync.refreshHealthSleep(checkHistory: true) } }
@@ -27,6 +27,9 @@ struct SettingsView: View {
                         if let record = sync.snapshot.healthSleep, record.date == sync.snapshot.date {
                             LabeledContent("Last shared", value: record.syncedAt.formatted(date: .abbreviated, time: .shortened))
                         }
+                    }
+                    if settings.syncHealthSleepEnabled, let error = sync.scoreSyncError {
+                        Text(error).font(.caption).foregroundStyle(.red)
                     }
                     if let error = sync.healthSleepSyncError {
                         Text(error).font(.caption).foregroundStyle(.red)

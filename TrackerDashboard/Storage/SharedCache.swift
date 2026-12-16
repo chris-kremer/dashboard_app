@@ -12,12 +12,29 @@ final class SharedCache {
         self.directory = directory
     }
 
-    func loadSleepScores() -> [String: Int] {
-        load([String: Int].self, from: "sleep-scores.json") ?? [:]
+    private struct ScoreCache: Codable {
+        var values: [String: Int]
+        var deviceOnly: Set<String>
     }
 
-    func saveSleepScores(_ scores: [String: Int]) throws {
-        try save(scores, to: "sleep-scores.json")
+    private func scoreCache() -> ScoreCache {
+        if let saved = load(ScoreCache.self, from: "sleep-scores.json") { return saved }
+        // Pre-62 scores predate the explicit device-only preference.
+        return ScoreCache(values: load([String: Int].self, from: "sleep-scores.json") ?? [:], deviceOnly: [])
+    }
+
+    func loadSleepScores() -> [String: Int] { scoreCache().values }
+
+    func legacySleepScores() -> [String: Int] {
+        let saved = scoreCache()
+        return saved.values.filter { !saved.deviceOnly.contains($0.key) }
+    }
+
+    func saveSleepScore(_ value: Int?, on date: String) throws {
+        var saved = scoreCache()
+        saved.values[date] = value
+        if value == nil { saved.deviceOnly.remove(date) } else { saved.deviceOnly.insert(date) }
+        try save(saved, to: "sleep-scores.json")
     }
 
     func loadSnapshot() -> TrackerSnapshot? {

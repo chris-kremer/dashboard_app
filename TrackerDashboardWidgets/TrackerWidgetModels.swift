@@ -95,11 +95,14 @@ actor WidgetSnapshotLoader {
         }
         let cache = self.cache, api = apiClient
         let operation = Task<TrackerSnapshot?, Never> {
-            let fresh: TrackerSnapshot
+            var fresh: TrackerSnapshot
             do { fresh = try await api.fetchSnapshot(date: Date.trackerDateFormatter.string(from: now)) }
             catch { return cache.loadSnapshot() ?? before }
             let current = cache.loadSnapshot()
             guard current == before, !Self.hasPendingTaskWrites(cache) else { return current ?? fresh }
+            if fresh.healthSleepError != nil, current?.date == fresh.date {
+                fresh.sharedSleepScore = current?.sharedSleepScore
+            }
             do {
                 try cache.saveSnapshot(fresh)
                 let localSleep = cache.loadHealthSleep()

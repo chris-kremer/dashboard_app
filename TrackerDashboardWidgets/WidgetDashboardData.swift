@@ -80,7 +80,7 @@ struct WidgetDashboardData {
         let analyzer = CoverageGapAnalyzer(date: snapshot.date, schedule: snapshot.coverageSchedule,
             freeTime: (snapshot.freeTime ?? []) + media.trackedFreeTimeEntries(on: snapshot.date),
             healthSleep: healthSleep, manualSleep: snapshot.sleep, now: now)
-        let shared = snapshot.healthSleep?.date == snapshot.date ? snapshot.healthSleep?.appleSleepScore : nil
+        let shared = snapshot.sharedSleepScore
         return DayScore(coverage: analyzer, sleepScore: localSleepScore ?? shared)
     }
 
